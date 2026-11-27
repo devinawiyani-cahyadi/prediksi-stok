@@ -34,7 +34,8 @@
   }
   function seedSample() {
     const { rows, stocks } = ML.generateSample(todayDay() - 1);
-    DB.sales = rows.map((r, i) => ({ id: i + 1, ...r }));
+    DB.sales = rows.map((r, i) => ({ id: i + 1, ...r, src: 'contoh' }));
+    DB.imports = [];
     DB.nextId = rows.length + 1;
     DB.stock = {};
     for (const s of stocks) DB.stock[s.product] = { current_stock: s.stock, min_stock: s.min, lead_time: s.lead, updated_at: nowStr() };
@@ -258,16 +259,52 @@
   }
 
   // ------------------------------------------------------------------- input
+  let inputFilter = { product: '', src: '' };
+  const srcOf = r => r.src || 'contoh';
+  const SRC_BADGE = { csv: ['primary', 'CSV'], manual: ['success', 'Manual'], contoh: ['secondary', 'Contoh'] };
+
+  function importHistory() {
+    const imps = (DB.imports || []).slice().reverse();
+    if (!imps.length) return '';
+    const items = imps.map((im, i) => {
+      const prods = Object.entries(im.products).map(([p, c]) =>
+        `<a class="badge rounded-pill text-bg-light border text-decoration-none me-1" href="#tren" data-tren="${esc(p)}">${esc(p)} · ${num(c)} baris <i class="bi bi-graph-up"></i></a>`).join('');
+      return `<div class="border rounded p-2 mb-2 ${i === 0 ? 'border-primary bg-primary-subtle' : ''}">
+        <div class="d-flex flex-wrap justify-content-between gap-1">
+          <div class="fw-semibold small"><i class="bi bi-file-earmark-check text-primary"></i> ${esc(im.file)} ${i === 0 ? '<span class="badge text-bg-primary">Terbaru</span>' : ''}</div>
+          <div class="small text-muted">${esc(im.time)}</div></div>
+        <div class="small mt-1"><span class="text-success fw-semibold">✓ ${num(im.ok)} baris masuk</span>
+          ${im.bad ? `<span class="text-danger ms-2">✗ ${num(im.bad)} baris dilewati</span>` : ''}
+          ${im.from ? `<span class="text-muted ms-2">· tanggal ${dmy(toDay(im.from))} s/d ${dmy(toDay(im.to))}</span>` : ''}</div>
+        <div class="mt-1">${prods}</div>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <button class="btn btn-sm btn-outline-primary" data-showimp="${im.id}"><i class="bi bi-table"></i> Lihat datanya</button>
+          ${im.ok ? `<button class="btn btn-sm btn-outline-danger" data-undoimp="${im.id}"><i class="bi bi-arrow-counterclockwise"></i> Batalkan import ini</button>` : ''}
+        </div></div>`;
+    }).join('');
+    return `<div class="card mt-4" id="impHistory"><div class="card-header"><i class="bi bi-clock-history"></i> Riwayat Import CSV
+      <span class="small text-muted fw-normal">— cek di sini apakah file sudah masuk</span></div><div class="card-body">${items}</div></div>`;
+  }
+
   function pageInput() {
     const today = toStr(todayDay());
     const stocks = Object.entries(DB.stock).map(([p, s]) => `<tr><td>${esc(p)}</td><td class="text-end">${num(s.current_stock)}</td>
       <td class="text-end">${num(s.min_stock)}</td><td class="text-end">${s.lead_time} hari</td>
       <td class="small text-muted d-none d-sm-table-cell">${esc(s.updated_at)}</td></tr>`).join('');
-    const recs = DB.sales.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).slice(0, 100);
-    const rows = recs.map(r => `<tr><td>${r.date}</td><td>${esc(r.product)}</td><td class="text-end">${num(r.quantity)}</td>
-      <td class="text-end d-none d-sm-table-cell">${num(r.price)}</td><td class="text-end">${num(r.quantity * r.price)}</td>
-      <td class="text-end"><button class="btn btn-sm btn-link text-danger p-0" data-del="${r.id}" title="Hapus"><i class="bi bi-trash"></i></button></td></tr>`).join('')
-      || '<tr><td colspan="6" class="text-center text-muted">Belum ada data.</td></tr>';
+    const fl = inputFilter;
+    const filtered = DB.sales.filter(r => (!fl.product || r.product === fl.product) &&
+      (!fl.src || (fl.src.startsWith('imp:') ? r.imp === Number(fl.src.slice(4)) : srcOf(r) === fl.src)));
+    const recs = filtered.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).slice(0, 100);
+    const rows = recs.map(r => { const b = SRC_BADGE[srcOf(r)];
+      return `<tr><td>${r.date}</td><td>${esc(r.product)}</td><td class="text-end">${num(r.quantity)}</td>
+      <td class="text-end d-none d-sm-table-cell">${num(r.price)}</td><td class="text-end d-none d-sm-table-cell">${num(r.quantity * r.price)}</td>
+      <td><span class="badge text-bg-${b[0]}">${b[1]}</span></td>
+      <td class="text-end"><button class="btn btn-sm btn-link text-danger p-0" data-del="${r.id}" title="Hapus"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')
+      || '<tr><td colspan="7" class="text-center text-muted">Tidak ada data untuk filter ini.</td></tr>';
+    const impOpts = (DB.imports || []).slice().reverse().map(im =>
+      `<option value="imp:${im.id}" ${fl.src === 'imp:' + im.id ? 'selected' : ''}>CSV: ${esc(im.file)} (${esc(im.time)})</option>`).join('');
+    const srcOpts = [['', 'Semua sumber'], ['csv', 'Semua dari CSV'], ['manual', 'Input manual'], ['contoh', 'Data contoh']]
+      .map(([v, l]) => `<option value="${v}" ${fl.src === v ? 'selected' : ''}>${l}</option>`).join('') + impOpts;
 
     render(`<h4 class="mb-3 page-title">Input Data Penjualan Sebelumnya</h4>${datalist()}
       <div class="row g-3">
@@ -293,6 +330,7 @@
           <button class="btn btn-outline-secondary btn-sm" id="btnSample"><i class="bi bi-stars"></i> Muat Ulang Data Contoh (1 tahun, 3 produk)</button>
         </div></div></div>
       </div>
+      ${importHistory()}
       <div class="card mt-4"><div class="card-header"><i class="bi bi-boxes"></i> Stok Saat Ini</div><div class="card-body">
         <form id="fStock" class="row g-2 align-items-end mb-3">
           <div class="col-md-4"><label class="form-label small">Produk</label><input name="product" class="form-control" list="productList" required></div>
@@ -305,20 +343,41 @@
           <th class="text-end">Minimum</th><th class="text-end">Lead time</th><th class="d-none d-sm-table-cell">Diperbarui</th></tr></thead>
           <tbody>${stocks}</tbody></table></div>` : ''}
       </div></div>
-      <div class="card mt-4"><div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <span><i class="bi bi-table"></i> Data Penjualan (${num(DB.sales.length)} baris, tampil 100 terbaru)</span>
+      <div class="card mt-4" id="salesCard"><div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-table"></i> Data Penjualan</span>
         ${DB.sales.length ? '<button class="btn btn-sm btn-outline-danger" id="btnClear">Hapus Semua</button>' : ''}</div>
+        <div class="card-body pb-0"><div class="row g-2">
+          <div class="col-sm-6"><select id="flSrc" class="form-select form-select-sm">${srcOpts}</select></div>
+          <div class="col-sm-6"><select id="flProd" class="form-select form-select-sm"><option value="">Semua produk</option>${options(products(), fl.product)}</select></div>
+        </div>
+        <div class="small text-muted mt-2">Ditemukan <b>${num(filtered.length)}</b> dari ${num(DB.sales.length)} baris${filtered.length > 100 ? ' (tampil 100 tanggal terbaru)' : ''}.</div></div>
         <div class="card-body scroll-table"><table class="table table-sm table-hover table-nowrap mb-0">
           <thead class="sticky-top bg-white"><tr><th>Tanggal</th><th>Produk</th><th class="text-end">Jumlah</th>
-          <th class="text-end d-none d-sm-table-cell">Harga</th><th class="text-end">Total</th><th></th></tr></thead>
+          <th class="text-end d-none d-sm-table-cell">Harga</th><th class="text-end d-none d-sm-table-cell">Total</th><th>Sumber</th><th></th></tr></thead>
           <tbody>${rows}</tbody></table></div></div>`);
+
+    $('#flSrc').onchange = e => { inputFilter.src = e.target.value; route(); $('#salesCard').scrollIntoView(); };
+    $('#flProd').onchange = e => { inputFilter.product = e.target.value; route(); $('#salesCard').scrollIntoView(); };
+    document.querySelectorAll('[data-showimp]').forEach(b => b.onclick = () => {
+      inputFilter = { product: '', src: 'imp:' + b.dataset.showimp }; route(); $('#salesCard').scrollIntoView();
+    });
+    document.querySelectorAll('[data-undoimp]').forEach(b => b.onclick = () => {
+      const id = Number(b.dataset.undoimp), im = DB.imports.find(x => x.id === id);
+      if (!confirm(`Hapus semua data dari file "${im.file}" (${im.ok} baris)?`)) return;
+      DB.sales = DB.sales.filter(s => s.imp !== id); im.ok = 0; im.products = {}; im.undone = true;
+      modelCache.clear(); save(); inputFilter = { product: '', src: '' };
+      flash(`Import "${im.file}" dibatalkan, datanya sudah dihapus.`, 'info'); route();
+    });
+    document.querySelectorAll('[data-tren]').forEach(a => a.onclick = () => {
+      trenForm = { product: a.dataset.tren, period: 'harian', start: '', end: '' };
+    });
 
     $('#fSale').onsubmit = e => {
       e.preventDefault();
       const f = new FormData(e.target);
       const product = String(f.get('product')).trim(), qty = Number(f.get('quantity')), price = Number(f.get('price') || 0);
       if (!product || !(qty >= 0) || !(price >= 0)) { flash('Data tidak valid.', 'danger'); return route(); }
-      DB.sales.push({ id: DB.nextId++, date: f.get('date'), product, quantity: qty, price });
+      DB.sales.push({ id: DB.nextId++, date: f.get('date'), product, quantity: qty, price, src: 'manual' });
       if (f.get('reduce') && DB.stock[product]) {
         DB.stock[product].current_stock = Math.max(0, DB.stock[product].current_stock - qty);
         DB.stock[product].updated_at = nowStr();
@@ -332,7 +391,7 @@
       const f = new FormData(e.target), file = f.get('file');
       if (!file || !file.name) return;
       const reader = new FileReader();
-      reader.onload = () => { importCsv(String(reader.result), String(f.get('default_product') || '').trim()); route(); };
+      reader.onload = () => { importCsv(String(reader.result), String(f.get('default_product') || '').trim(), file.name); route(); const h = document.getElementById('impHistory'); if (h) h.scrollIntoView({ behavior: 'smooth' }); };
       reader.readAsText(file);
     };
     $('#fStock').onsubmit = e => {
@@ -352,7 +411,7 @@
     const clr = $('#btnClear');
     if (clr) clr.onclick = () => {
       if (!confirm('Hapus SEMUA data penjualan?')) return;
-      DB.sales = []; modelCache.clear(); save(); flash('Semua data penjualan dihapus.', 'info'); route();
+      DB.sales = []; DB.imports = []; inputFilter = { product: '', src: '' }; modelCache.clear(); save(); flash('Semua data penjualan dihapus.', 'info'); route();
     };
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
       DB.sales = DB.sales.filter(s => s.id !== Number(b.dataset.del)); save(); flash('Data penjualan dihapus.', 'info'); route();
@@ -367,7 +426,7 @@
     if (m) return `${m[3]}-${pad(m[2])}-${pad(m[1])}`;
     return null;
   }
-  function importCsv(text, defaultProduct) {
+  function importCsv(text, defaultProduct, fileName) {
     const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
     if (lines.length < 2) { flash('CSV kosong.', 'warning'); return; }
     const sep = (lines[0].split(';').length > lines[0].split(',').length) ? ';' : ',';
@@ -378,18 +437,28 @@
       qty: find(['jumlah', 'quantity', 'qty', 'terjual', 'penjualan']), price: find(['harga', 'price', 'harga_satuan']),
     };
     if (ci.date < 0 || ci.qty < 0) { flash("CSV wajib punya kolom 'tanggal' dan 'jumlah' (opsional: 'produk', 'harga').", 'danger'); return; }
-    let ok = 0, bad = 0;
-    for (const line of lines.slice(1)) {
+    DB.imports = DB.imports || [];
+    const impId = DB.imports.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    const im = { id: impId, file: fileName || 'file.csv', time: nowStr(), ok: 0, bad: 0, badLines: [], products: {}, from: null, to: null };
+    lines.slice(1).forEach((line, i) => {
       const c = line.split(sep).map(x => x.trim().replace(/^"|"$/g, ''));
       const date = parseDate(c[ci.date]), qty = Number(c[ci.qty]);
       const product = ci.product >= 0 ? c[ci.product] : (defaultProduct || 'Produk Utama');
       const price = ci.price >= 0 ? Number(c[ci.price]) || 0 : 0;
-      if (!date || !(qty >= 0) || !product || isNaN(toDay(date))) { bad++; continue; }
-      DB.sales.push({ id: DB.nextId++, date, product, quantity: qty, price });
-      ok++;
-    }
+      if (!date || !(qty >= 0) || !product || isNaN(toDay(date))) { im.bad++; if (im.badLines.length < 5) im.badLines.push(i + 2); return; }
+      DB.sales.push({ id: DB.nextId++, date, product, quantity: qty, price, src: 'csv', imp: impId });
+      im.ok++;
+      im.products[product] = (im.products[product] || 0) + 1;
+      if (!im.from || date < im.from) im.from = date;
+      if (!im.to || date > im.to) im.to = date;
+    });
+    DB.imports.push(im);
+    modelCache.clear();
     save(); checkAlerts();
-    flash(`${ok} baris berhasil diimpor` + (bad ? `, ${bad} baris dilewati (tidak valid).` : '.'), ok ? 'success' : 'warning');
+    inputFilter = { product: '', src: im.ok ? 'imp:' + impId : '' };
+    flash(`File "${im.file}": ${im.ok} baris berhasil diimpor` +
+      (im.bad ? `, ${im.bad} baris dilewati karena formatnya salah (baris ke-${im.badLines.join(', ')}${im.bad > 5 ? ', …' : ''}).` : '.') +
+      (im.ok ? ' Lihat ringkasannya di "Riwayat Import CSV" di bawah.' : ''), im.ok ? 'success' : 'warning');
   }
 
   // ---------------------------------------------------------------- prediksi
