@@ -1,0 +1,61 @@
+# StokPintar — Prediksi Penjualan & Rekomendasi Stok (AI / Machine Learning)
+
+Aplikasi web untuk:
+1. **Input data penjualan sebelumnya** — manual atau upload CSV (+ data contoh 1 tahun).
+2. **Prediksi tanggal tertentu → rekomendasi stok** — pilih produk & tanggal, model ML memprediksi penjualan lalu menghitung berapa unit yang harus distok/dipesan.
+3. **Riwayat tren penjualan** — grafik harian/mingguan/bulanan, rata-rata bergerak, pola per hari, pertumbuhan, ranking produk.
+4. **Alert otomatis (notifikasi)** — sistem mengecek otomatis tiap 60 menit & setiap ada data baru, lalu muncul di halaman, sebagai toast, dan notifikasi browser.
+
+## Cara menjalankan
+Klik dua kali **`jalankan.bat`**, atau lewat terminal:
+```
+cd C:\Users\ASUS\prediksi-stok
+venv\Scripts\activate
+python app.py
+```
+Buka **http://127.0.0.1:5000**. Untuk mencoba cepat: menu *Input Data* → **Muat Data Contoh**.
+
+Kalau pindah ke komputer lain: `python -m venv venv` lalu `venv\Scripts\pip install -r requirements.txt`.
+
+## Machine Learning yang dipakai (`model.py`)
+Model **hybrid**:
+| Komponen | Algoritma | Fungsi |
+|---|---|---|
+| Tren | Linear Regression | menangkap penjualan yang naik/turun dari waktu ke waktu |
+| Pola musiman | Random Forest Regressor | mempelajari sisa (residual) dari tren berdasarkan fitur: hari dalam minggu, akhir pekan, tanggal, efek gajian (tgl 25–3), bulan, musim tahunan (sin/cos) |
+
+Prediksi = tren + pola musiman (minimal 0).
+
+**Evaluasi:** 20% data paling akhir dijadikan data uji (time-series split, tidak diacak). Ditampilkan MAE, RMSE, R², dan Akurasi = 1 − MAE/rata-rata aktual. Setelah itu model dilatih ulang dengan seluruh data.
+
+## Rumus rekomendasi stok
+- **Permintaan** = total prediksi penjualan selama *N hari* mulai tanggal target
+- **Safety stock** = z × σ(error model) × √N  (z = 1,28 / 1,65 / 2,33 untuk layanan 90/95/99%)
+- **Level stok disarankan** = permintaan + safety stock
+- **Jumlah pesan** = level stok − perkiraan sisa stok pada tanggal target
+- **Tanggal stok habis** = hari pertama total prediksi penjualan > stok saat ini
+
+## Jenis alert
+| Alert | Kondisi |
+|---|---|
+| Stok diprediksi habis (Kritis/Peringatan) | prediksi ML: stok habis dalam *lead time + 7 hari* |
+| Stok menipis | stok ≤ stok minimum |
+| Lonjakan / penurunan penjualan | penjualan hari terakhir di luar rata-rata ± 2 standar deviasi (30 hari) |
+
+Interval cek otomatis bisa diubah: `set ALERT_INTERVAL_MINUTES=30` sebelum `python app.py`.
+
+## Format CSV
+```
+tanggal,produk,jumlah,harga
+2026-01-01,Beras 5kg,42,68000
+```
+Pemisah `,` atau `;`. Tanggal `YYYY-MM-DD` atau `DD/MM/YYYY`. Kolom `produk` & `harga` opsional.
+
+## Struktur
+```
+app.py            # web Flask: route, database SQLite, sistem alert
+model.py          # machine learning: training, evaluasi, prediksi, rekomendasi
+templates/        # halaman HTML (Bootstrap + Chart.js)
+static/           # CSS & contoh CSV
+data/penjualan.db # database (dibuat otomatis)
+```

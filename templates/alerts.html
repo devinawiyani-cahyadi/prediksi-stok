@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Alert{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h4 class="mb-0">Alert &amp; Notifikasi</h4>
+  <div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('alerts_check') }}"><button class="btn btn-primary btn-sm"><i class="bi bi-arrow-repeat"></i> Cek Sekarang</button></form>
+    <form method="post" action="{{ url_for('alerts_read_all') }}"><button class="btn btn-outline-secondary btn-sm"><i class="bi bi-check2-all"></i> Tandai Semua Dibaca</button></form>
+    <form method="post" action="{{ url_for('alerts_clear') }}" onsubmit="return confirm('Hapus semua alert?')"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>
+  </div>
+</div>
+
+<div class="alert alert-light small">
+  <i class="bi bi-robot"></i> Sistem mengecek otomatis setiap <b>{{ interval }} menit</b> dan setiap ada data/stok baru:
+  (1) stok diprediksi habis dalam <i>lead time + 7 hari</i> (pakai model ML),
+  (2) stok di bawah batas minimum, (3) lonjakan / penurunan penjualan yang tidak wajar.
+  Klik <b>Aktifkan Notif</b> di atas agar muncul notifikasi browser.
+</div>
+
+{% for a in alerts %}
+  <div class="card alert-item {{ a.level }} {{ 'read' if a.is_read }} mb-2" data-id="{{ a.id }}">
+    <div class="card-body py-2 d-flex justify-content-between align-items-start gap-3">
+      <div>
+        <div class="fw-semibold">
+          <span class="badge text-bg-{{ a.level }} me-1">{{ {'danger': 'Kritis', 'warning': 'Peringatan', 'info': 'Info'}[a.level] }}</span>{{ a.title }}
+        </div>
+        <div class="small text-muted">{{ a.message }}</div>
+      </div>
+      <div class="text-end small text-nowrap">
+        <div class="text-muted">{{ a.created_at }}</div>
+        {% if not a.is_read %}<button class="btn btn-link btn-sm p-0 mark-read">Tandai dibaca</button>{% endif %}
+      </div>
+    </div>
+  </div>
+{% else %}
+  <div class="card p-4 text-center text-muted">Belum ada alert.</div>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.mark-read').forEach(btn => btn.addEventListener('click', async () => {
+  const card = btn.closest('[data-id]');
+  await fetch('/api/alerts/' + card.dataset.id + '/read', { method: 'POST' });
+  card.classList.add('read'); btn.remove(); pollAlerts();
+}));
+</script>
+{% endblock %}
