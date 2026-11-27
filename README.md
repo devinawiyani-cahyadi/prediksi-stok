@@ -6,6 +6,11 @@ Aplikasi web untuk:
 3. **Riwayat tren penjualan** — grafik harian/mingguan/bulanan, rata-rata bergerak, pola per hari, pertumbuhan, ranking produk.
 4. **Alert otomatis (notifikasi)** — sistem mengecek otomatis tiap 60 menit & setiap ada data baru, lalu muncul di halaman, sebagai toast, dan notifikasi browser.
 
+## Deploy online (Render, gratis)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/devinawiyani-cahyadi/prediksi-stok)
+
+Konfigurasi ada di `render.yaml`. Di server online, data contoh otomatis dimuat saat database kosong.
+
 ## Cara menjalankan
 Klik dua kali **`jalankan.bat`**, atau lewat terminal:
 ```

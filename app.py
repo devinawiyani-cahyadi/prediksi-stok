@@ -335,8 +335,7 @@ def upload_csv():
     return redirect(url_for("input_data"))
 
 
-@app.route("/input/sample", methods=["POST"])
-def load_sample():
+def seed_sample():
     rows, stocks = ml.generate_sample()
     execute("DELETE FROM sales")
     execute("DELETE FROM stock")
@@ -344,7 +343,13 @@ def load_sample():
     execute("INSERT INTO sales(date, product, quantity, price) VALUES (?,?,?,?)", rows, many=True)
     execute("INSERT INTO stock(product, current_stock, min_stock, lead_time, updated_at) VALUES (?,?,?,?,?)",
             [s + (now_str(),) for s in stocks], many=True)
-    flash(f"Data contoh dimuat: {len(rows)} transaksi untuk {len(stocks)} produk (1 tahun).", "success")
+    return len(rows), len(stocks)
+
+
+@app.route("/input/sample", methods=["POST"])
+def load_sample():
+    n_rows, n_products = seed_sample()
+    flash(f"Data contoh dimuat: {n_rows} transaksi untuk {n_products} produk (1 tahun).", "success")
     check_alerts_async()
     return redirect(url_for("input_data"))
 
@@ -543,8 +548,25 @@ def api_read(alert_id):
     return jsonify({"ok": True})
 
 
+_worker_started = False
+
+
+def start_alert_worker():
+    global _worker_started
+    if not _worker_started:
+        _worker_started = True
+        threading.Thread(target=alert_worker, daemon=True).start()
+
+
 init_db()
 
+# Di server online (Render): isi data contoh otomatis kalau database masih kosong,
+# lalu jalankan pengecekan alert otomatis.
+if os.environ.get("AUTO_SAMPLE") == "1" and query("SELECT COUNT(*) AS n FROM sales", one=True)["n"] == 0:
+    seed_sample()
+if os.environ.get("RUN_ALERT_WORKER") == "1":
+    start_alert_worker()
+
 if __name__ == "__main__":
-    threading.Thread(target=alert_worker, daemon=True).start()
-    app.run(debug=True, use_reloader=False)
+    start_alert_worker()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
