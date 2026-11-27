@@ -1,5 +1,9 @@
 # StokPintar — Prediksi Penjualan & Rekomendasi Stok (AI / Machine Learning)
 
+## 🌐 Buka website: https://devinawiyani-cahyadi.github.io/prediksi-stok/
+Versi online (folder `docs/`) berjalan penuh di browser: model ML ditulis ulang dalam JavaScript (`docs/ml.js`),
+data tersimpan di browser masing-masing pengunjung. Versi Python/Flask ada di `app.py` + `model.py`.
+
 Aplikasi web untuk:
 1. **Input data penjualan sebelumnya** — manual atau upload CSV (+ data contoh 1 tahun).
 2. **Prediksi tanggal tertentu → rekomendasi stok** — pilih produk & tanggal, model ML memprediksi penjualan lalu menghitung berapa unit yang harus distok/dipesan.
