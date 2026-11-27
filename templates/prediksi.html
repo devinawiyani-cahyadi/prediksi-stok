@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Prediksi & Rekomendasi Stok{% endblock %}
 {% block content %}
-<h4 class="mb-3">Prediksi Penjualan &amp; Rekomendasi Stok</h4>
+<h4 class="mb-3 page-title">Prediksi Penjualan &amp; Rekomendasi Stok</h4>
 
 <div class="card mb-4">
   <div class="card-body">
@@ -21,7 +21,7 @@
           {% for z, l in [('1.28','90%'), ('1.65','95%'), ('2.33','99%')] %}
             <option value="{{ z }}" {{ 'selected' if form.service == z }}>{{ l }}</option>{% endfor %}
         </select></div>
-      <div class="col-md-1"><button class="btn btn-primary w-100" {{ 'disabled' if not products }}><i class="bi bi-magic"></i></button></div>
+      <div class="col-md-1"><button class="btn btn-primary w-100" {{ 'disabled' if not products }}><i class="bi bi-magic"></i><span class="d-md-none"> Prediksi Sekarang</span></button></div>
     </form>
     {% if not products %}<p class="text-muted small mt-2 mb-0">Belum ada data. <a href="{{ url_for('input_data') }}">Input data dulu</a>.</p>{% endif %}
   </div>
@@ -49,14 +49,14 @@
       <div class="card-header">Rincian Perhitungan</div>
       <div class="card-body">
         <table class="table table-sm mb-0">
-          <tr><td>Prediksi penjualan pada {{ r.target_date|tgl }}</td><td class="text-end fw-bold">{{ r.pred_on_target|num(1) }} unit</td></tr>
-          <tr><td>Total prediksi permintaan {{ r.coverage }} hari</td><td class="text-end">{{ r.demand|num(1) }} unit</td></tr>
-          <tr><td>Safety stock (layanan {{ result.service }})</td><td class="text-end">+ {{ r.safety|num(1) }} unit</td></tr>
-          <tr class="table-light"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold">{{ r.recommended_level|num }} unit</td></tr>
+          <tr><td>Prediksi penjualan pada {{ r.target_date|tgl }}</td><td class="text-end fw-bold text-nowrap">{{ r.pred_on_target|num(1) }} unit</td></tr>
+          <tr><td>Total prediksi permintaan {{ r.coverage }} hari</td><td class="text-end text-nowrap">{{ r.demand|num(1) }} unit</td></tr>
+          <tr><td>Safety stock (layanan {{ result.service }})</td><td class="text-end text-nowrap">+ {{ r.safety|num(1) }} unit</td></tr>
+          <tr class="table-light"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold text-nowrap">{{ r.recommended_level|num }} unit</td></tr>
           {% if r.projected is not none %}
-          <tr><td>Stok saat ini</td><td class="text-end">{{ result.cur|num }} unit</td></tr>
-          <tr><td>Prediksi terjual sebelum tanggal target ({{ r.last_date.strftime('%d-%m') }} → {{ r.target_date.strftime('%d-%m') }})</td><td class="text-end">− {{ r.pre_demand|num(1) }} unit</td></tr>
-          <tr><td>Perkiraan sisa stok pada tanggal target</td><td class="text-end">{{ [r.projected, 0]|max|num(1) }} unit</td></tr>
+          <tr><td>Stok saat ini</td><td class="text-end text-nowrap">{{ result.cur|num }} unit</td></tr>
+          <tr><td>Prediksi terjual sebelum tanggal target ({{ r.last_date.strftime('%d-%m') }} → {{ r.target_date.strftime('%d-%m') }})</td><td class="text-end text-nowrap">− {{ r.pre_demand|num(1) }} unit</td></tr>
+          <tr><td>Perkiraan sisa stok pada tanggal target</td><td class="text-end text-nowrap">{{ [r.projected, 0]|max|num(1) }} unit</td></tr>
           {% else %}
           <tr><td colspan="2" class="small text-muted">Isi "Stok saat ini" agar rekomendasi dikurangi stok yang masih ada.</td></tr>
           {% endif %}
@@ -79,9 +79,9 @@
         <table class="table table-sm mb-0">
           <thead><tr><th>Tanggal</th><th class="text-end">Prediksi (unit)</th></tr></thead>
           <tbody>{% for t in result.table %}
-            <tr><td>{{ t.date|tgl }}</td><td class="text-end">{{ t.pred|num(1) }}</td></tr>{% endfor %}
+            <tr><td>{{ t.date|tgl }}</td><td class="text-end text-nowrap">{{ t.pred|num(1) }}</td></tr>{% endfor %}
           </tbody>
-          <tfoot><tr class="fw-bold"><td>Total</td><td class="text-end">{{ r.demand|num(1) }}</td></tr></tfoot>
+          <tfoot><tr class="fw-bold"><td>Total</td><td class="text-end text-nowrap">{{ r.demand|num(1) }}</td></tr></tfoot>
         </table>
       </div>
     </div>
@@ -91,10 +91,10 @@
       <div class="card-header">Evaluasi Model Machine Learning</div>
       <div class="card-body">
         <div class="row text-center g-2 mb-3">
-          <div class="col-3"><div class="small text-muted">Akurasi</div><div class="fw-bold fs-5">{{ (m.accuracy|num(1) ~ '%') if m.accuracy is not none else '-' }}</div></div>
-          <div class="col-3"><div class="small text-muted">MAE</div><div class="fw-bold fs-5">{{ m.mae|num(2) }}</div></div>
-          <div class="col-3"><div class="small text-muted">RMSE</div><div class="fw-bold fs-5">{{ m.rmse|num(2) }}</div></div>
-          <div class="col-3"><div class="small text-muted">R²</div><div class="fw-bold fs-5">{{ m.r2|num(3) if m.r2 is not none else '-' }}</div></div>
+          <div class="col-6 col-sm-3"><div class="small text-muted">Akurasi</div><div class="fw-bold fs-5">{{ (m.accuracy|num(1) ~ '%') if m.accuracy is not none else '-' }}</div></div>
+          <div class="col-6 col-sm-3"><div class="small text-muted">MAE</div><div class="fw-bold fs-5">{{ m.mae|num(2) }}</div></div>
+          <div class="col-6 col-sm-3"><div class="small text-muted">RMSE</div><div class="fw-bold fs-5">{{ m.rmse|num(2) }}</div></div>
+          <div class="col-6 col-sm-3"><div class="small text-muted">R²</div><div class="fw-bold fs-5">{{ m.r2|num(3) if m.r2 is not none else '-' }}</div></div>
         </div>
         <div class="chart-box sm"><canvas id="chartEval"></canvas></div>
         <p class="small text-muted mt-2 mb-0">
@@ -128,7 +128,7 @@ new Chart(document.getElementById('chartPred'), {
     { label: 'Periode rekomendasi stok', data: c.window, borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,.2)',
       fill: true, pointRadius: 3, borderWidth: 2, tension: .25 } ] },
   options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, spanGaps: false,
-             scales: { x: { ticks: { maxTicksLimit: 12 } }, y: { beginAtZero: true } } }
+             scales: { x: { ticks: xTicks(12) }, y: { beginAtZero: true } } }
 });
 const e = {{ result.metrics|tojson }};
 new Chart(document.getElementById('chartEval'), {
@@ -137,7 +137,7 @@ new Chart(document.getElementById('chartEval'), {
     { label: 'Aktual (data uji)', data: e.test_actual, borderColor: '#64748b', pointRadius: 0, borderWidth: 2 },
     { label: 'Prediksi model', data: e.test_pred, borderColor: '#2563eb', pointRadius: 0, borderWidth: 2 } ] },
   options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-             plugins: { legend: { labels: { boxWidth: 12 } } }, scales: { x: { ticks: { maxTicksLimit: 6 } } } }
+             plugins: { legend: { labels: { boxWidth: 12 } } }, scales: { x: { ticks: xTicks(6) } } }
 });
 {% endif %}
 </script>

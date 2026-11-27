@@ -104,7 +104,16 @@ refreshNotifBtn();
 pollAlerts();
 setInterval(pollAlerts, 30000);
 
-const fmtID = v => (v === null || v === undefined) ? '-' : Number(v).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+// ---------- Grafik responsif ----------
+const isMobile = window.matchMedia('(max-width: 575.98px)').matches;
+Chart.defaults.font.size = isMobile ? 10 : 12;
+Chart.defaults.plugins.legend.labels.boxWidth = isMobile ? 10 : 30;
+function xTicks(desktop) {
+  return { maxTicksLimit: isMobile ? 5 : desktop, maxRotation: isMobile ? 0 : 50, autoSkip: true,
+           callback: function (v) { const l = this.getLabelForValue(v);
+             return (isMobile && /^\d{4}-\d{2}-\d{2}$/.test(l)) ? l.slice(8, 10) + '/' + l.slice(5, 7) : l; } };
+}
+const fmtID =v => (v === null || v === undefined) ? '-' : Number(v).toLocaleString('id-ID', { maximumFractionDigits: 1 });
 </script>
 {% block scripts %}{% endblock %}
 </body>

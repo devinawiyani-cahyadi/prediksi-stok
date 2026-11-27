@@ -210,6 +210,17 @@ def fmt_num(v, d=0):
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+@app.template_filter("rp_short")
+def fmt_rp_short(v):
+    """Rupiah ringkas: 148.056.000 -> 'Rp 148,1 jt'."""
+    if v is None:
+        return "-"
+    for limit, suffix in ((1e12, "T"), (1e9, "M"), (1e6, "jt"), (1e3, "rb")):
+        if abs(v) >= limit:
+            return f"Rp {fmt_num(v / limit, 1)} {suffix}"
+    return f"Rp {fmt_num(v)}"
+
+
 @app.template_filter("tgl")
 def fmt_date(v):
     if v is None:
