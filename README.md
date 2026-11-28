@@ -1,6 +1,6 @@
 # StokPintar — Prediksi Penjualan & Rekomendasi Stok (AI / Machine Learning)
 
-## 🌐 Buka website: https://devinawiyani-cahyadi.github.io/prediksi-stok/
+## 🌐 Buka website: https://devinawiyani-cahyadi.github.io/stokpintar/
 Versi online (folder `docs/`) berjalan penuh di browser: model ML ditulis ulang dalam JavaScript (`docs/ml.js`),
 data tersimpan di browser masing-masing pengunjung. Versi Python/Flask ada di `app.py` + `model.py`.
 
@@ -11,7 +11,7 @@ Aplikasi web untuk:
 4. **Alert otomatis (notifikasi)** — sistem mengecek otomatis tiap 60 menit & setiap ada data baru, lalu muncul di halaman, sebagai toast, dan notifikasi browser.
 
 ## Deploy online (Render, gratis)
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/devinawiyani-cahyadi/prediksi-stok)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/devinawiyani-cahyadi/stokpintar)
 
 Konfigurasi ada di `render.yaml`. Di server online, data contoh otomatis dimuat saat database kosong.
 
