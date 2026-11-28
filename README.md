@@ -53,6 +53,11 @@ Prediksi = tren + pola musiman (minimal 0).
 
 Interval cek otomatis bisa diubah: `set ALERT_INTERVAL_MINUTES=30` sebelum `python app.py`.
 
+## Cek hasil import CSV
+Di halaman **Input Data**, setiap file yang di-import tercatat di kotak **Riwayat Import CSV**:
+jumlah baris masuk/gagal, produk, rentang tanggal, tombol *Lihat datanya* dan *Batalkan import ini*.
+Tabel **Data Penjualan** bisa difilter per sumber (CSV / manual / contoh) dan per produk.
+
 ## Format CSV
 ```
 tanggal,produk,jumlah,harga
