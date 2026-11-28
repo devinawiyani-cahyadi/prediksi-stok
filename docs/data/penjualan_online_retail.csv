@@ -32,7 +32,7 @@ tanggal,produk,jumlah,harga
 2010-12-09,Tas Jumbo Merah Retrospot,21,41600.0
 2010-12-09,Tempat Lilin Hati Putih,195,59000.0
 2010-12-10,Hiasan Burung Warna-warni,152,33800.0
-2010-12-10,Rak Kue 3 Tingkat,231,255000.0
+2010-12-10,Rak Kue 3 Tingkat,362,255000.0
 2010-12-10,Tas Jumbo Merah Retrospot,125,41600.0
 2010-12-10,Tempat Lilin Hati Putih,165,59000.0
 2010-12-12,Hiasan Burung Warna-warni,25,33800.0
@@ -103,7 +103,7 @@ tanggal,produk,jumlah,harga
 2011-01-11,Hiasan Burung Warna-warni,256,33800.0
 2011-01-11,Rak Kue 3 Tingkat,57,255000.0
 2011-01-11,Tas Jumbo Merah Retrospot,1,41600.0
-2011-01-11,Tempat Lilin Hati Putih,790,59000.0
+2011-01-11,Tempat Lilin Hati Putih,3114,59000.0
 2011-01-12,Hiasan Burung Warna-warni,32,33800.0
 2011-01-12,Rak Kue 3 Tingkat,33,255000.0
 2011-01-12,Tas Jumbo Merah Retrospot,4,41600.0
@@ -322,7 +322,7 @@ tanggal,produk,jumlah,harga
 2011-03-16,Tempat Lilin Hati Putih,141,59000.0
 2011-03-17,Hiasan Burung Warna-warni,64,33800.0
 2011-03-17,Rak Kue 3 Tingkat,64,255000.0
-2011-03-17,Tas Jumbo Merah Retrospot,1068,41600.0
+2011-03-17,Tas Jumbo Merah Retrospot,1246,41600.0
 2011-03-17,Tempat Lilin Hati Putih,87,59000.0
 2011-03-18,Hiasan Burung Warna-warni,37,33800.0
 2011-03-18,Rak Kue 3 Tingkat,76,255000.0
@@ -429,7 +429,7 @@ tanggal,produk,jumlah,harga
 2011-04-18,Hiasan Burung Warna-warni,60,33800.0
 2011-04-18,Rak Kue 3 Tingkat,28,255000.0
 2011-04-18,Tas Jumbo Merah Retrospot,169,41600.0
-2011-04-18,Tempat Lilin Hati Putih,790,59000.0
+2011-04-18,Tempat Lilin Hati Putih,2102,59000.0
 2011-04-19,Hiasan Burung Warna-warni,248,33800.0
 2011-04-19,Rak Kue 3 Tingkat,31,255000.0
 2011-04-19,Tas Jumbo Merah Retrospot,146,41600.0
@@ -447,7 +447,7 @@ tanggal,produk,jumlah,harga
 2011-04-26,Tas Jumbo Merah Retrospot,190,41600.0
 2011-04-26,Tempat Lilin Hati Putih,179,59000.0
 2011-04-27,Hiasan Burung Warna-warni,88,33800.0
-2011-04-27,Rak Kue 3 Tingkat,231,255000.0
+2011-04-27,Rak Kue 3 Tingkat,234,255000.0
 2011-04-27,Tas Jumbo Merah Retrospot,67,41600.0
 2011-04-27,Tempat Lilin Hati Putih,73,59000.0
 2011-04-28,Hiasan Burung Warna-warni,64,33800.0
@@ -748,7 +748,7 @@ tanggal,produk,jumlah,harga
 2011-07-27,Tas Jumbo Merah Retrospot,162,41600.0
 2011-07-27,Tempat Lilin Hati Putih,58,59000.0
 2011-07-28,Hiasan Burung Warna-warni,86,33800.0
-2011-07-28,Rak Kue 3 Tingkat,231,255000.0
+2011-07-28,Rak Kue 3 Tingkat,263,255000.0
 2011-07-28,Tas Jumbo Merah Retrospot,48,41600.0
 2011-07-28,Tempat Lilin Hati Putih,490,59000.0
 2011-07-29,Hiasan Burung Warna-warni,152,33800.0
@@ -771,7 +771,7 @@ tanggal,produk,jumlah,harga
 2011-08-03,Rak Kue 3 Tingkat,28,255000.0
 2011-08-03,Tas Jumbo Merah Retrospot,38,41600.0
 2011-08-03,Tempat Lilin Hati Putih,91,59000.0
-2011-08-04,Hiasan Burung Warna-warni,509,33800.0
+2011-08-04,Hiasan Burung Warna-warni,3359,33800.0
 2011-08-04,Rak Kue 3 Tingkat,80,255000.0
 2011-08-04,Tas Jumbo Merah Retrospot,453,41600.0
 2011-08-04,Tempat Lilin Hati Putih,130,59000.0
@@ -795,7 +795,7 @@ tanggal,produk,jumlah,harga
 2011-08-10,Rak Kue 3 Tingkat,37,255000.0
 2011-08-10,Tas Jumbo Merah Retrospot,557,41600.0
 2011-08-10,Tempat Lilin Hati Putih,132,59000.0
-2011-08-11,Hiasan Burung Warna-warni,509,33800.0
+2011-08-11,Hiasan Burung Warna-warni,1008,33800.0
 2011-08-11,Rak Kue 3 Tingkat,42,255000.0
 2011-08-11,Tas Jumbo Merah Retrospot,147,41600.0
 2011-08-11,Tempat Lilin Hati Putih,60,59000.0
@@ -983,7 +983,7 @@ tanggal,produk,jumlah,harga
 2011-10-05,Tempat Lilin Hati Putih,49,59000.0
 2011-10-06,Hiasan Burung Warna-warni,285,33800.0
 2011-10-06,Rak Kue 3 Tingkat,75,255000.0
-2011-10-06,Tas Jumbo Merah Retrospot,1068,41600.0
+2011-10-06,Tas Jumbo Merah Retrospot,1583,41600.0
 2011-10-06,Tempat Lilin Hati Putih,13,59000.0
 2011-10-07,Hiasan Burung Warna-warni,48,33800.0
 2011-10-07,Rak Kue 3 Tingkat,13,255000.0
@@ -1080,7 +1080,7 @@ tanggal,produk,jumlah,harga
 2011-11-03,Hiasan Burung Warna-warni,210,33800.0
 2011-11-03,Rak Kue 3 Tingkat,65,255000.0
 2011-11-03,Tas Jumbo Merah Retrospot,452,41600.0
-2011-11-03,Tempat Lilin Hati Putih,790,59000.0
+2011-11-03,Tempat Lilin Hati Putih,1265,59000.0
 2011-11-04,Hiasan Burung Warna-warni,80,33800.0
 2011-11-04,Rak Kue 3 Tingkat,111,255000.0
 2011-11-04,Tas Jumbo Merah Retrospot,58,41600.0
@@ -1097,13 +1097,13 @@ tanggal,produk,jumlah,harga
 2011-11-08,Rak Kue 3 Tingkat,11,255000.0
 2011-11-08,Tas Jumbo Merah Retrospot,159,41600.0
 2011-11-08,Tempat Lilin Hati Putih,97,59000.0
-2011-11-09,Hiasan Burung Warna-warni,509,33800.0
+2011-11-09,Hiasan Burung Warna-warni,1312,33800.0
 2011-11-09,Rak Kue 3 Tingkat,16,255000.0
 2011-11-09,Tas Jumbo Merah Retrospot,725,41600.0
 2011-11-09,Tempat Lilin Hati Putih,113,59000.0
 2011-11-10,Hiasan Burung Warna-warni,200,33800.0
 2011-11-10,Rak Kue 3 Tingkat,46,255000.0
-2011-11-10,Tas Jumbo Merah Retrospot,1068,41600.0
+2011-11-10,Tas Jumbo Merah Retrospot,1074,41600.0
 2011-11-10,Tempat Lilin Hati Putih,71,59000.0
 2011-11-11,Hiasan Burung Warna-warni,100,33800.0
 2011-11-11,Rak Kue 3 Tingkat,32,255000.0

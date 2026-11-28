@@ -7,7 +7,8 @@ data tersimpan di browser masing-masing pengunjung. Versi Python/Flask ada di `a
 ## 🧠 Model terlatih dengan data penjualan asli
 Model dilatih dengan dataset **Online Retail** (UCI Machine Learning Repository, CC BY 4.0 —
 https://archive.ics.uci.edu/dataset/352/online+retail): 541.909 transaksi asli toko online di Inggris, Des 2010 – Des 2011.
-- Skrip training: `train.py` (scikit-learn) → model disimpan di `docs/model/trained_model.json` (dipakai website) dan `models/trained_model.pkl`.
+- Strategi v2: permintaan **eceran** diprediksi model terbaik yang dipilih otomatis (LR+RF, AutoETS, Chronos-Bolt Amazon, dan ensemble-nya); **grosir** mendadak dihitung sebagai cadangan stok.
+- Skrip training: `train.py` → model disimpan di `docs/model/trained_model.json` (dipakai website) dan `models/trained_model.pkl`.
 - Laporan lengkap + grafik: [`laporan/training_report.md`](laporan/training_report.md).
 - Website otomatis memakai model terlatih ini untuk data asli; untuk data yang diinput sendiri, model dilatih ulang langsung di browser.
 

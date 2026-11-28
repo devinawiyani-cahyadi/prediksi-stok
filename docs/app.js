@@ -51,7 +51,7 @@
   }
   // Data bawaan yang belum pernah diubah pengguna boleh diganti otomatis dengan data asli.
   const isUntouchedDefault = () => !DB.sales.length ||
-    (!(DB.imports || []).length && DB.sales.every(s => !s.src || s.src === 'contoh'));
+    (!(DB.imports || []).length && DB.sales.every(s => !s.src || s.src === 'contoh' || s.src === 'asli'));
   function seedReal() {
     if (!REAL_ROWS) return false;
     DB.sales = REAL_ROWS.map((r, i) => ({ id: i + 1, ...r, src: 'asli' }));
@@ -65,7 +65,7 @@
       DB.stock[p] = { current_stock: Math.round(avg * 8), min_stock: Math.round(avg * 3), lead_time: 3, updated_at: nowStr() };
     }
     DB.alerts = [];
-    DB.dataset = 'uci';
+    DB.dataset = 'uci2';
     modelCache.clear();
     save();
     return true;
@@ -523,7 +523,7 @@
     const prods = products();
     const lastAll = DB.sales.length ? Math.max(...DB.sales.map(s => toDay(s.date))) : todayDay() - 1;
     const nextOpen = ML.dateParts(lastAll + 1).dow === 5 ? lastAll + 2 : lastAll + 1;   // lewati Sabtu (toko data asli tutup)
-    if (!predForm) predForm = { product: prods[0] || '', target: toStr(DB.dataset === 'uci' ? nextOpen : lastAll + 1), coverage: 7, service: '1.65', stock: '' };
+    if (!predForm) predForm = { product: prods[0] || '', target: toStr(String(DB.dataset).startsWith('uci') ? nextOpen : lastAll + 1), coverage: 7, service: '1.65', stock: '' };
     if (params.get('product')) { predForm.product = params.get('product'); predForm.stock = ''; }
     if (predForm.stock === '' && DB.stock[predForm.product]) predForm.stock = DB.stock[predForm.product].current_stock;
     const svc = [['1.28', '90%'], ['1.65', '95%'], ['2.33', '99%']];
@@ -601,6 +601,9 @@
           <table class="table table-sm mb-0">
             <tr><td>Prediksi penjualan pada ${tgl(target)}</td><td class="text-end fw-bold text-nowrap">${num(r.predOnTarget, 1)} unit</td></tr>
             <tr><td>Total prediksi permintaan ${coverage} hari</td><td class="text-end text-nowrap">${num(r.demand, 1)} unit</td></tr>
+            ${mdl.pretrained && model.grosirRate ? `
+            <tr class="small text-muted"><td class="ps-3">• Eceran (prediksi model ML)</td><td class="text-end text-nowrap">${num(r.demand - model.grosirRate * coverage, 1)} unit</td></tr>
+            <tr class="small text-muted"><td class="ps-3">• Grosir (cadangan: rata-rata 12 minggu terakhir)</td><td class="text-end text-nowrap">${num(model.grosirRate * coverage, 1)} unit</td></tr>` : ''}
             <tr><td>Safety stock (layanan ${service})</td><td class="text-end text-nowrap">+ ${num(r.safety, 1)} unit</td></tr>
             <tr class="table-light"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold text-nowrap">${num(r.recommendedLevel)} unit</td></tr>
             ${stockRows}</table></div></div></div>
@@ -619,18 +622,26 @@
             ? `<span class="badge text-bg-success"><i class="bi bi-patch-check"></i> Model terlatih (${esc(TRAINED.meta.trained_at.slice(0, 10))})</span>`
             : '<span class="badge text-bg-secondary"><i class="bi bi-cpu"></i> Dilatih langsung di browser</span>'}</div><div class="card-body">
           <div class="row text-center g-2 mb-3">
-            ${metric('Akurasi harian', m.accuracy !== null ? num(m.accuracy, 1) + '%' : '-')}${metric('MAE', num(m.mae, 2))}
+            ${metric(m.total ? 'Eceran: akurasi harian' : 'Akurasi harian', m.accuracy !== null ? num(m.accuracy, 1) + '%' : '-')}${metric('MAE', num(m.mae, 2))}
             ${metric('RMSE', num(m.rmse, 2))}${metric('R²', m.r2 !== null ? num(m.r2, 3) : '-')}</div>
           ${mdl.pretrained && m.weekly ? `<div class="row text-center g-2 mb-3">
-            ${metric('Akurasi total 7 hari', num(m.weekly.accuracy, 1) + '%')}
+            ${metric(m.total ? 'Eceran: akurasi 7 hari' : 'Akurasi total 7 hari', num(m.weekly.accuracy, 1) + '%')}
             ${metric('Baseline 7 hari', num(m.weeklyBaseline.accuracy, 1) + '%')}
-            ${metric('MAE baseline', num(m.baseline.mae, 2))}
-            ${metric('Lebih baik dari baseline', (m.improvement >= 0 ? '+' : '') + num(m.improvement, 1) + '%')}</div>` : ''}
+            ${m.total ? metric('Total + grosir: 7 hari', num(m.total.acc_7d, 1) + '%') : metric('MAE baseline', num(m.baseline.mae, 2))}
+            ${metric('Error harian vs baseline', (m.improvement >= 0 ? '−' : '+') + num(Math.abs(m.improvement), 1) + '%')}</div>
+            ${mdl.info.model_name ? `<div class="small mb-2"><span class="text-muted">Model terpilih otomatis (dari ${Object.keys(m.candidates_val).length} kandidat):</span>
+              <b>${esc(mdl.info.model_name)}</b></div>` : ''}` : ''}
           <div class="chart-box sm"><canvas id="cEval"></canvas></div>
           <p class="small text-muted mt-2 mb-0">${mdl.pretrained
-            ? `Dilatih dengan <b>data penjualan asli</b> (${esc(TRAINED.meta.dataset)}, produk asli: <i>${esc(mdl.info.original_name)}</i>) memakai scikit-learn di <code>train.py</code>.
+            ? (m.total
+              ? `Dilatih dengan <b>data penjualan asli</b> (${esc(TRAINED.meta.dataset)}, produk asli: <i>${esc(mdl.info.original_name)}</i>) di <code>train.py</code>.
+                 Permintaan dipisah: <b>eceran</b> (pesanan ≤ ${mdl.info.grosir.retail_max} unit, ${num(mdl.info.grosir.retail_share, 0)}% volume) diprediksi model ML;
+                 <b>grosir</b> yang datang mendadak dihitung sebagai cadangan stok. Model dipilih otomatis dari LR+RF, AutoETS, Chronos-Bolt (Amazon) dan ensemble-nya
+                 lewat backtest di periode validasi, lalu diuji di periode uji terpisah (${m.testDays} hari terakhir). Grafik = eceran pada periode uji.
+                 Baseline = rata-rata hari yang sama 4 minggu sebelumnya.`
+              : `Dilatih dengan <b>data penjualan asli</b> (${esc(TRAINED.meta.dataset)}, produk asli: <i>${esc(mdl.info.original_name)}</i>) memakai scikit-learn di <code>train.py</code>.
                Linear Regression (tren) + Random Forest 100 pohon, min_samples_leaf = ${mdl.info.min_samples_leaf} (hasil tuning).
-               Latih ${m.trainDays} hari, uji ${m.testDays} hari terakhir. Baseline = rata-rata hari yang sama 4 minggu sebelumnya.`
+               Latih ${m.trainDays} hari, uji ${m.testDays} hari terakhir. Baseline = rata-rata hari yang sama 4 minggu sebelumnya.`)
             : `Model: Linear Regression (tren) + Random Forest 100 pohon (pola musiman), dilatih dari data di browser ini. Latih ${m.trainDays} hari,
                uji ${m.testDays} hari terakhir.`} Tren: ${m.slope >= 0 ? '+' : ''}${num(m.slope, 3)} unit/hari. Akurasi = 1 − MAE / rata-rata penjualan aktual.</p>
         </div></div></div>
@@ -659,7 +670,7 @@
     chart('cEval', {
       type: 'line',
       data: { labels: m.testDates, datasets: [
-        { label: 'Aktual (data uji)', data: m.testActual, borderColor: '#64748b', pointRadius: 0, borderWidth: 2 },
+        { label: m.total ? 'Aktual eceran (data uji)' : 'Aktual (data uji)', data: m.testActual, borderColor: '#64748b', pointRadius: 0, borderWidth: 2 },
         { label: 'Prediksi model', data: m.testPred, borderColor: '#2563eb', pointRadius: 0, borderWidth: 2 },
       ] },
       options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales: { x: { ticks: xTicks(6) } } },
@@ -815,7 +826,7 @@
   refreshNotifBtn();
   loadAssets().then(() => {
     // Pengunjung baru / data bawaan yang belum diubah -> pakai data asli + model terlatih.
-    if (DB.dataset !== 'uci' && isUntouchedDefault()) { if (!seedReal() && !DB.sales.length) seedSample(); }
+    if (DB.dataset !== 'uci2' && isUntouchedDefault()) { if (!seedReal() && !DB.sales.length) seedSample(); }
     route();
     setTimeout(() => { checkAlerts(); if (location.hash.startsWith('#alerts') || !location.hash || location.hash === '#dashboard') route(); }, 50);
   });

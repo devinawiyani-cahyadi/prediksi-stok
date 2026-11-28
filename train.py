@@ -1,25 +1,32 @@
 """
-Training model StokPintar dengan DATA PENJUALAN ASLI.
+Training model StokPintar (versi maksimal) dengan DATA PENJUALAN ASLI.
 
 Dataset : Online Retail — UCI Machine Learning Repository (Chen, 2015), lisensi CC BY 4.0
           https://archive.ics.uci.edu/dataset/352/online+retail
-          541.909 transaksi asli toko online di Inggris, 01-12-2010 s/d 09-12-2011.
+
+Strategi:
+  1. Permintaan dipisah menjadi ECERAN (baris pesanan <= 48 unit) dan GROSIR (> 48 unit).
+     Eceran punya pola yang bisa dipelajari -> diprediksi model ML.
+     Grosir datang mendadak -> dihitung sebagai cadangan stok (rata-rata & variasi 12 minggu terakhir).
+  2. Kandidat model untuk eceran:
+       - LR + RF (min_samples_leaf 3 / 8)   scikit-learn
+       - AutoETS                            Nixtla statsforecast (GitHub)
+       - Chronos-Bolt-Small                 Amazon, model AI pre-trained (GitHub / Hugging Face)
+       - semua ensemble (rata-rata) dari kandidat di atas
+  3. Seleksi model per produk dengan backtest bergulir di PERIODE VALIDASI,
+     lalu model terpilih dievaluasi jujur di PERIODE UJI yang terpisah (tidak dipakai saat memilih).
+  4. Model final dilatih dengan seluruh data, prediksi 60 hari ke depan disimpan untuk website.
 
 Jalankan:
-    python train.py "path/ke/online_retail.csv"      (CSV hasil konversi dari Online Retail.xlsx)
-
-Output:
-    docs/data/penjualan_online_retail.csv   data harian 4 produk (format website: tanggal,produk,jumlah,harga)
-    docs/model/trained_model.json           model terlatih (dipakai website, dibaca oleh docs/ml.js)
-    models/trained_model.pkl                model terlatih scikit-learn (joblib)
-    laporan/training_report.md              laporan training + metrik
-    laporan/*.png                           grafik aktual vs prediksi per produk
+    python train.py "path/ke/online_retail.csv"
 """
 import json
 import math
 import os
 import sys
+import warnings
 from datetime import datetime
+from itertools import combinations
 
 import joblib
 import numpy as np
@@ -31,10 +38,14 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from model import SalesForecaster, daily_series  # noqa: E402
 
+warnings.filterwarnings("ignore")
 BASE = os.path.dirname(os.path.abspath(__file__))
-GBP_TO_IDR = 20000          # asumsi kurs untuk menampilkan harga dalam Rupiah
-CLIP_PERCENTILE = 99        # outlier pembelian grosir besar dipotong di persentil 99
-LEAF_GRID = [1, 2, 3, 5, 8]  # kandidat hyperparameter min_samples_leaf Random Forest
+GBP_TO_IDR = 20000       # asumsi kurs untuk menampilkan harga dalam Rupiah
+RETAIL_MAX = 48          # baris pesanan <= 48 unit = eceran
+GROSIR_WINDOW = 84       # cadangan grosir dari 12 minggu terakhir
+H = 14                   # horizon backtest (hari)
+STEP = 7                 # jarak titik asal backtest
+FORECAST_DAYS = 60       # prediksi yang disimpan untuk website
 
 PRODUCTS = {  # StockCode: nama tampilan (Indonesia)
     "85123A": "Tempat Lilin Hati Putih",
@@ -42,199 +53,267 @@ PRODUCTS = {  # StockCode: nama tampilan (Indonesia)
     "84879": "Hiasan Burung Warna-warni",
     "22423": "Rak Kue 3 Tingkat",
 }
+BASE_MODELS = ["LR+RF (leaf 3)", "LR+RF (leaf 8)", "AutoETS", "Chronos-Bolt"]
 
 
-def metrics(actual, pred):
-    actual, pred = np.asarray(actual, float), np.asarray(pred, float)
-    err = actual - pred
-    mae = float(np.mean(np.abs(err)))
-    rmse = float(math.sqrt(np.mean(err ** 2)))
-    ss_tot = float(np.sum((actual - actual.mean()) ** 2))
-    r2 = float(1 - np.sum(err ** 2) / ss_tot) if ss_tot > 0 else None
-    mean = float(actual.mean())
-    acc = max(0.0, 1 - mae / mean) * 100 if mean > 0 else None
-    return {"mae": mae, "rmse": rmse, "r2": r2, "accuracy": acc,
-            "sigma": float(np.std(err, ddof=1)) if len(err) > 1 else rmse}
-
-
-def weekly_metrics(actual, pred):
-    """Akurasi total per blok 7 hari — relevan untuk rekomendasi stok (stok untuk 7 hari)."""
-    k = len(actual) // 7 * 7
-    a = np.asarray(actual[-k:], float).reshape(-1, 7).sum(axis=1)
-    p = np.asarray(pred[-k:], float).reshape(-1, 7).sum(axis=1)
-    mae = float(np.mean(np.abs(a - p)))
-    return {"mae": mae, "accuracy": max(0.0, 1 - mae / a.mean()) * 100 if a.mean() > 0 else None, "weeks": len(a)}
-
-
-def seasonal_naive(series, test_index, weeks=4):
-    """Baseline: rata-rata penjualan hari yang sama pada 4 minggu sebelumnya."""
-    out = []
-    for d in test_index:
-        vals = [series.get(d - pd.Timedelta(days=7 * k), np.nan) for k in range(1, weeks + 1)]
-        vals = [v for v in vals if not np.isnan(v)]
-        out.append(np.mean(vals) if vals else 0.0)
-    return np.array(out)
-
-
-def fit(series, leaf):
+# ------------------------------------------------------------------ model dasar
+def fit_lrrf(series, leaf):
     m = SalesForecaster()
     m.rf.set_params(min_samples_leaf=leaf, n_estimators=100, random_state=42)
     return m.fit(series)
 
 
+def forecast_lrrf(series, h, leaf):
+    m = fit_lrrf(series, leaf)
+    return m.predict(pd.date_range(series.index[-1] + pd.Timedelta(days=1), periods=h, freq="D"))
+
+
+def forecast_ets(series_list, h):
+    from statsforecast import StatsForecast
+    from statsforecast.models import AutoETS
+    df = pd.concat([pd.DataFrame({"unique_id": str(i), "ds": s.index, "y": s.values}) for i, s in enumerate(series_list)])
+    fc = StatsForecast(models=[AutoETS(season_length=7)], freq="D").forecast(df=df, h=h)
+    return [np.clip(fc[fc["unique_id"] == str(i)]["AutoETS"].values, 0, None) for i in range(len(series_list))]
+
+
+_CHRONOS = None
+
+
+def forecast_chronos(series_list, h):
+    global _CHRONOS
+    import torch
+    from chronos import BaseChronosPipeline
+    if _CHRONOS is None:
+        _CHRONOS = BaseChronosPipeline.from_pretrained("amazon/chronos-bolt-small", device_map="cpu", torch_dtype=torch.float32)
+    ctx = [torch.tensor(s.values, dtype=torch.float32) for s in series_list]
+    _, mean = _CHRONOS.predict_quantiles(inputs=ctx, prediction_length=h, quantile_levels=[0.5])
+    return [np.clip(mean[i].numpy(), 0, None) for i in range(len(series_list))]
+
+
+def base_forecasts(series_list, h):
+    """Prediksi semua model dasar untuk sekumpulan deret (dibatch untuk ETS & Chronos)."""
+    out = [{} for _ in series_list]
+    ets, chr_ = forecast_ets(series_list, h), forecast_chronos(series_list, h)
+    for i, s in enumerate(series_list):
+        out[i]["LR+RF (leaf 3)"] = forecast_lrrf(s, h, 3)
+        out[i]["LR+RF (leaf 8)"] = forecast_lrrf(s, h, 8)
+        out[i]["AutoETS"] = ets[i]
+        out[i]["Chronos-Bolt"] = chr_[i]
+    return out
+
+
+def all_candidates(base):
+    """Tambahkan semua ensemble (rata-rata) dari model dasar (maksimal satu varian LR+RF per ensemble)."""
+    c = dict(base)
+    for k in (2, 3):
+        for combo in combinations(BASE_MODELS, k):
+            if sum("LR+RF" in m for m in combo) > 1:
+                continue
+            c["Ensemble: " + " + ".join(combo)] = np.mean([base[m] for m in combo], axis=0)
+    return c
+
+
+def seasonal_naive(series, h):
+    y = series.values
+    return np.array([np.mean([y[len(y) - 1 + k - 7 * j] for j in range(1, 5) if k - 7 * j <= 0]) for k in range(1, h + 1)])
+
+
+# ------------------------------------------------------------------- evaluasi
+def score(actual_blocks, pred_blocks):
+    A, P = np.concatenate(actual_blocks), np.concatenate(pred_blocks)
+    err = A - P
+    mae = float(np.mean(np.abs(err)))
+    ss = float(((A - A.mean()) ** 2).sum())
+    wk_e, wk_a = [], []
+    for a, p in zip(actual_blocks, pred_blocks):
+        for k in range(0, len(a) - 6, 7):
+            wk_e.append(abs(a[k:k + 7].sum() - p[k:k + 7].sum()))
+            wk_a.append(a[k:k + 7].sum())
+    return {"mae": mae, "rmse": float(math.sqrt(np.mean(err ** 2))),
+            "r2": float(1 - (err ** 2).sum() / ss) if ss > 0 else None,
+            "accuracy": float(max(0.0, 1 - np.abs(err).sum() / A.sum()) * 100),
+            "acc_7d": float(max(0.0, 1 - sum(wk_e) / sum(wk_a)) * 100),
+            "sigma": float(np.std(err, ddof=1))}
+
+
+def backtest(names, retail, grosir, origins_idx):
+    """Jalankan backtest bergulir; kembalikan prediksi semua kandidat per produk."""
+    res = {p: {"actual": [], "actual_total": [], "grosir_rate": [], "baseline": [], "cands": {}} for p in names}
+    any_s = retail[names[0]]
+    for o in origins_idx:
+        cutoff = any_s.index[o]
+        hist = [retail[p][retail[p].index <= cutoff] for p in names]
+        bases = base_forecasts(hist, H)
+        for i, p in enumerate(names):
+            r, g = retail[p], grosir[p]
+            res[p]["actual"].append(r[r.index > cutoff].values[:H])
+            res[p]["actual_total"].append((r + g)[r.index > cutoff].values[:H])
+            gh = g[g.index <= cutoff].iloc[-GROSIR_WINDOW:]
+            res[p]["grosir_rate"].append(float(gh.mean()))
+            res[p]["baseline"].append(seasonal_naive(hist[i], H))
+            for m, v in all_candidates(bases[i]).items():
+                res[p]["cands"].setdefault(m, []).append(v)
+        print(f"    titik asal {cutoff:%d-%m-%Y} selesai")
+    return res
+
+
+# ------------------------------------------------------------------- export
 def export_tree(est):
     t = est.tree_
-    feat = t.feature.tolist()
-    thr = t.threshold.tolist()
-    val = t.value[:, 0, 0].tolist()
-    left, right = t.children_left.tolist(), t.children_right.tolist()
-    # format ringkas: f = fitur (-1 = daun), t = threshold (atau nilai prediksi untuk daun)
-    return {
-        "f": feat,
-        "t": [round(val[i], 4) if feat[i] < 0 else round(thr[i], 6) for i in range(len(feat))],
-        "l": left,
-        "r": right,
-    }
+    feat, thr, val = t.feature.tolist(), t.threshold.tolist(), t.value[:, 0, 0].tolist()
+    return {"f": feat, "t": [round(val[i], 4) if feat[i] < 0 else round(thr[i], 6) for i in range(len(feat))],
+            "l": t.children_left.tolist(), "r": t.children_right.tolist()}
 
 
 def main(csv_path):
     raw = pd.read_csv(csv_path, dtype={"InvoiceNo": str, "StockCode": str})
-    df = raw[~raw["InvoiceNo"].str.startswith("C") & (raw["Quantity"] > 0) & (raw["UnitPrice"] > 0)].copy()
-    df = df[df["StockCode"].isin(PRODUCTS)]
+    df = raw[~raw["InvoiceNo"].str.startswith("C") & (raw["Quantity"] > 0) & (raw["UnitPrice"] > 0)
+             & raw["StockCode"].isin(PRODUCTS)].copy()
     df["date"] = pd.to_datetime(df["InvoiceDate"]).dt.normalize()
-
     for d in ("docs/data", "docs/model", "models", "laporan"):
         os.makedirs(os.path.join(BASE, d), exist_ok=True)
 
-    rows, exported, sk_models, report = [], {}, {}, []
+    names = list(PRODUCTS.values())
+    retail, grosir, total, info = {}, {}, {}, {}
     for code, name in PRODUCTS.items():
-        p = df[df["StockCode"] == code]
-        price_idr = round(float(p["UnitPrice"].median()) * GBP_TO_IDR, -2)
-        daily = daily_series(p.rename(columns={"Quantity": "quantity"})[["date", "quantity"]])
-        cap = float(np.percentile(daily[daily > 0], CLIP_PERCENTILE))
-        n_clipped = int((daily > cap).sum())
-        series = daily.clip(upper=round(cap)).round().astype(float)
+        p = df[df["StockCode"] == code].rename(columns={"Quantity": "quantity"})
+        tot = daily_series(p[["date", "quantity"]])
+        idx = tot.index
+        ret = daily_series(p[p["quantity"] <= RETAIL_MAX][["date", "quantity"]]).reindex(idx, fill_value=0.0)
+        retail[name], total[name] = ret, tot
+        grosir[name] = (tot - ret).clip(lower=0)
+        info[name] = {"code": code, "orig": p["Description"].mode().iloc[0].strip(),
+                      "price": round(float(p["UnitPrice"].median()) * GBP_TO_IDR, -2),
+                      "retail_share": float(ret.sum() / tot.sum() * 100)}
 
-        # ---- pembagian data: 80% latih, 20% uji (berurutan waktu, tidak diacak)
-        n = len(series)
-        test_n = max(7, int(n * 0.2))
-        train, test = series.iloc[:-test_n], series.iloc[-test_n:]
+    n = len(retail[names[0]])
+    test_start = n - max(7, int(n * 0.2))
+    val_start = test_start - max(7, int(n * 0.2))
+    val_origins = list(range(val_start - 1, test_start - H, STEP))
+    test_origins = list(range(test_start - 1, n - H, STEP))
+    print(f"{n} hari | validasi {len(val_origins)} titik asal | uji {len(test_origins)} titik asal")
 
-        # ---- tuning min_samples_leaf: validasi = 20% terakhir dari data latih
-        val_n = max(7, int(len(train) * 0.2))
-        tr2, val = train.iloc[:-val_n], train.iloc[-val_n:]
-        grid = {}
-        for leaf in LEAF_GRID:
-            grid[leaf] = metrics(val.values, fit(tr2, leaf).predict(val.index))["mae"]
-        best_leaf = min(grid, key=grid.get)
+    print("  [1/3] backtest periode VALIDASI (untuk memilih model)")
+    val = backtest(names, retail, grosir, val_origins)
+    print("  [2/3] backtest periode UJI (evaluasi jujur)")
+    test = backtest(names, retail, grosir, test_origins)
 
-        # ---- evaluasi akhir pada data uji
-        m_eval = fit(train, best_leaf)
-        pred = m_eval.predict(test.index)
-        met = metrics(test.values, pred)
-        base_pred = seasonal_naive(series, test.index)
-        base = metrics(test.values, base_pred)
-        wk, wk_base = weekly_metrics(test.values, pred), weekly_metrics(test.values, base_pred)
-        improvement = (1 - met["mae"] / base["mae"]) * 100 if base["mae"] > 0 else None
+    print("  [3/3] model final + prediksi 60 hari")
+    full_bases = base_forecasts([retail[p] for p in names], FORECAST_DAYS)
+    exported, sk_models, rows, report = {}, {}, [], []
+    for i, p in enumerate(names):
+        # ---- pilih model: rata-rata akurasi harian & 7 hari pada periode validasi
+        vs = {m: score(val[p]["actual"], preds) for m, preds in val[p]["cands"].items()}
+        best = max(vs, key=lambda m: (vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2)
+        ts = {m: score(test[p]["actual"], preds) for m, preds in test[p]["cands"].items()}
+        tsel = ts[best]
+        tbase = score(test[p]["actual"], test[p]["baseline"])
+        # total permintaan = prediksi eceran + cadangan grosir (rata-rata 12 minggu)
+        tot_pred = [pr + g for pr, g in zip(test[p]["cands"][best], test[p]["grosir_rate"])]
+        ttotal = score(test[p]["actual_total"], tot_pred)
+        tot_base = [pr + g for pr, g in zip(test[p]["baseline"], test[p]["grosir_rate"])]
+        ttotal_base = score(test[p]["actual_total"], tot_base)
 
-        # ---- model final: dilatih dengan seluruh data
-        final = fit(series, best_leaf)
-        sk_models[name] = final
+        # ---- model final
+        leaf = 3 if "leaf 3" in best else 8
+        lrrf = fit_lrrf(retail[p], leaf)
+        sk_models[p] = lrrf
+        fc = all_candidates(full_bases[i])[best]
+        g_hist = grosir[p].iloc[-GROSIR_WINDOW:]
+        # data grafik evaluasi: 7 hari pertama dari setiap titik asal uji (berurutan)
+        ev_dates, ev_act, ev_pred = [], [], []
+        any_s = retail[p]
+        for o, a, pr in zip(test_origins, test[p]["actual"], test[p]["cands"][best]):
+            for k in range(7):
+                ev_dates.append((any_s.index[o] + pd.Timedelta(days=k + 1)).strftime("%Y-%m-%d"))
+                ev_act.append(float(a[k]))
+                ev_pred.append(round(float(pr[k]), 2))
 
-        exported[name] = {
-            "stock_code": code,
-            "original_name": p["Description"].mode().iloc[0].strip(),
-            "t0": series.index[0].strftime("%Y-%m-%d"),
-            "intercept": float(final.trend.intercept_),
-            "coef": float(final.trend.coef_[0]),
-            "min_samples_leaf": best_leaf,
-            "trees": [export_tree(e) for e in final.rf.estimators_],
-            "series": {"start": series.index[0].strftime("%Y-%m-%d"), "length": n, "sum": float(series.sum())},
+        exported[p] = {
+            "stock_code": info[p]["code"], "original_name": info[p]["orig"],
+            "model_name": best,
+            "t0": retail[p].index[0].strftime("%Y-%m-%d"),
+            "intercept": float(lrrf.trend.intercept_), "coef": float(lrrf.trend.coef_[0]),
+            "min_samples_leaf": leaf, "trees": [export_tree(e) for e in lrrf.rf.estimators_],
+            "forecast": {"start": (retail[p].index[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+                         "values": [round(float(v), 3) for v in fc]},
+            "grosir": {"daily_rate": float(g_hist.mean()), "daily_std": float(g_hist.std()),
+                       "retail_max": RETAIL_MAX, "retail_share": info[p]["retail_share"]},
+            "series": {"start": total[p].index[0].strftime("%Y-%m-%d"), "length": len(total[p]),
+                       "sum": float(total[p].sum())},
             "metrics": {
-                **met,
-                "trainDays": len(train), "testDays": test_n, "slope": float(final.trend.coef_[0]),
-                "testDates": [d.strftime("%Y-%m-%d") for d in test.index],
-                "testActual": [float(v) for v in test.values],
-                "testPred": [round(float(v), 2) for v in pred],
-                "baseline": base, "improvement": improvement, "grid": grid,
-                "weekly": wk, "weeklyBaseline": wk_base,
+                "mae": tsel["mae"], "rmse": tsel["rmse"], "r2": tsel["r2"], "accuracy": tsel["accuracy"],
+                "sigma": float(math.sqrt(tsel["sigma"] ** 2 + g_hist.std() ** 2)),
+                "sigma_retail": tsel["sigma"],
+                "trainDays": val_start, "testDays": n - test_start, "slope": float(lrrf.trend.coef_[0]),
+                "weekly": {"accuracy": tsel["acc_7d"]}, "weeklyBaseline": {"accuracy": tbase["acc_7d"]},
+                "baseline": tbase, "improvement": (1 - tsel["mae"] / tbase["mae"]) * 100,
+                "total": ttotal, "totalBaseline": ttotal_base,
+                "candidates_val": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in vs.items()},
+                "candidates_test": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in ts.items()},
+                "testDates": ev_dates, "testActual": ev_act, "testPred": ev_pred,
             },
         }
-        rows += [(d.strftime("%Y-%m-%d"), name, int(v), price_idr) for d, v in series.items() if v > 0]
+        rows += [(d.strftime("%Y-%m-%d"), p, int(v), info[p]["price"]) for d, v in total[p].items() if v > 0]
 
-        # ---- grafik aktual vs prediksi
         fig, ax = plt.subplots(figsize=(10, 3.6))
-        ax.plot(test.index, test.values, color="#64748b", lw=1.6, label="Aktual (data uji)")
-        ax.plot(test.index, pred, color="#2563eb", lw=1.8, label="Prediksi model")
-        ax.set_title(f"{name} — data uji {test.index[0]:%d-%m-%Y} s/d {test.index[-1]:%d-%m-%Y}")
-        ax.set_ylabel("Unit terjual / hari")
-        ax.legend(loc="upper left")
-        ax.grid(alpha=.3)
-        fig.tight_layout()
-        img = f"laporan/{code}.png"
-        fig.savefig(os.path.join(BASE, img), dpi=110)
-        plt.close(fig)
+        dts = pd.to_datetime(ev_dates)
+        ax.plot(dts, ev_act, color="#64748b", lw=1.6, label="Aktual eceran (data uji)")
+        ax.plot(dts, ev_pred, color="#2563eb", lw=1.8, label=f"Prediksi: {best}")
+        ax.set_title(f"{p} — eceran, periode uji {ev_dates[0]} s/d {ev_dates[-1]}")
+        ax.set_ylabel("Unit / hari"); ax.legend(loc="upper left", fontsize=8); ax.grid(alpha=.3)
+        fig.tight_layout(); img = f"laporan/{info[p]['code']}.png"
+        fig.savefig(os.path.join(BASE, img), dpi=110); plt.close(fig)
+        report.append((p, best, vs, ts, tsel, tbase, ttotal, ttotal_base, img))
+        print(f"  {p:28s} terpilih: {best:45s} eceran harian {tsel['accuracy']:.1f}% | 7 hari {tsel['acc_7d']:.1f}% "
+              f"(baseline {tbase['acc_7d']:.1f}%) | total 7 hari {ttotal['acc_7d']:.1f}% (baseline {ttotal_base['acc_7d']:.1f}%)")
 
-        report.append((name, exported[name]["original_name"], code, n, len(train), test_n, best_leaf, grid, wk, wk_base,
-                       met, base, improvement, n_clipped, cap, price_idr, img))
-        print(f"{name:28s} leaf={best_leaf} akurasi={met['accuracy']:.1f}% MAE={met['mae']:.2f} "
-              f"R2={met['r2']:.3f} | baseline MAE={base['mae']:.2f} | lebih baik {improvement:.1f}% | akurasi 7-hari={wk['accuracy']:.1f}% (baseline {wk_base['accuracy']:.1f}%)")
-
-    # ---- simpan output
     pd.DataFrame(rows, columns=["tanggal", "produk", "jumlah", "harga"]).sort_values(["tanggal", "produk"]).to_csv(
         os.path.join(BASE, "docs/data/penjualan_online_retail.csv"), index=False)
     trained_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     meta = {"dataset": "Online Retail — UCI Machine Learning Repository (CC BY 4.0)",
-            "url": "https://archive.ics.uci.edu/dataset/352/online+retail",
-            "trained_at": trained_at, "algorithm": "Linear Regression (tren) + Random Forest Regressor 100 pohon (pola musiman)",
-            "gbp_to_idr": GBP_TO_IDR, "clip_percentile": CLIP_PERCENTILE}
+            "url": "https://archive.ics.uci.edu/dataset/352/online+retail", "trained_at": trained_at,
+            "version": 2, "algorithm": "Seleksi model per produk: LR+RF, AutoETS, Chronos-Bolt & ensemble (eceran) + cadangan grosir",
+            "gbp_to_idr": GBP_TO_IDR, "retail_max": RETAIL_MAX, "forecast_days": FORECAST_DAYS}
     with open(os.path.join(BASE, "docs/model/trained_model.json"), "w", encoding="utf-8") as f:
         json.dump({"meta": meta, "products": exported}, f, separators=(",", ":"))
-    joblib.dump({"meta": meta, "models": sk_models}, os.path.join(BASE, "models/trained_model.pkl"), compress=3)
+    joblib.dump({"meta": meta, "lrrf_models": sk_models,
+                 "selected": {p: exported[p]["model_name"] for p in names},
+                 "forecast": {p: exported[p]["forecast"] for p in names},
+                 "grosir": {p: exported[p]["grosir"] for p in names}},
+                os.path.join(BASE, "models/trained_model.pkl"), compress=3)
 
-    # ---- laporan markdown
     pct = lambda v: "-" if v is None else f"{v:.1f}%"  # noqa: E731
-    num = lambda v, d=2: "-" if v is None else f"{v:.{d}f}"  # noqa: E731
-    L = [
-        "# Laporan Training Model — StokPintar", "",
-        f"Dilatih: **{trained_at}**  ",
-        f"Dataset: **{meta['dataset']}** — {meta['url']}  ",
-        "Data asli 541.909 transaksi toko online (Inggris), 01-12-2010 s/d 09-12-2011.  ",
-        f"Algoritma: **{meta['algorithm']}**", "",
-        "## Ringkasan hasil (data uji = 20% data terakhir)", "",
-        "| Produk | Akurasi harian | MAE | RMSE | R² | MAE baseline* | Lebih baik dari baseline | Akurasi total 7 hari (model / baseline) |",
-        "|---|---|---|---|---|---|---|---|",
-    ]
-    for (name, orig, code, n, ntr, nte, leaf, grid, wk, wkb, met, base, imp, nclip, cap, price, img) in report:
-        L.append(f"| {name} | {pct(met['accuracy'])} | {num(met['mae'])} | {num(met['rmse'])} | {num(met['r2'], 3)} | "
-                 f"{num(base['mae'])} | {pct(imp)} | {pct(wk['accuracy'])} / {pct(wkb['accuracy'])} |")
-    L += ["", "\\* Baseline = rata-rata penjualan pada hari yang sama di 4 minggu sebelumnya (seasonal naive).",
-          "Akurasi = 1 − MAE / rata-rata penjualan aktual.", "",
-          "## Tahapan", "",
-          "1. **Pembersihan data**: buang transaksi batal (InvoiceNo diawali 'C'), jumlah ≤ 0, dan harga ≤ 0.",
-          "2. **Pemilihan produk**: 4 produk yang paling konsisten terjual (terjual di ≥ 300 dari 305 hari buka).",
-          "3. **Agregasi harian**: total unit terjual per hari; hari tanpa penjualan (termasuk Sabtu — toko tutup) = 0.",
-          f"4. **Penanganan outlier**: penjualan harian di atas persentil {CLIP_PERCENTILE} (pesanan grosir besar) dipotong ke nilai persentil tersebut.",
-          "5. **Fitur**: hari dalam minggu, akhir pekan, tanggal, periode awal/akhir bulan, bulan, musim tahunan (sin/cos), dan indeks waktu (tren).",
-          "6. **Pembagian data**: 80% awal = data latih, 20% akhir = data uji (time-series split, tidak diacak).",
-          f"7. **Tuning hyperparameter**: `min_samples_leaf` ∈ {LEAF_GRID} dipilih dengan validasi pada 20% terakhir data latih (MAE terkecil).",
-          "8. **Evaluasi** pada data uji, dibandingkan dengan baseline.",
-          "9. **Model final** dilatih ulang dengan 100% data lalu disimpan ke `docs/model/trained_model.json` (website) dan `models/trained_model.pkl` (Python).",
-          "", "## Detail per produk", ""]
-    for (name, orig, code, n, ntr, nte, leaf, grid, wk, wkb, met, base, imp, nclip, cap, price, img) in report:
-        L += [f"### {name}", "",
-              f"- Nama asli: `{orig}` (StockCode {code})",
-              f"- Jumlah hari: {n} (latih {ntr}, uji {nte}); harga median ≈ Rp {price:,.0f}".replace(",", "."),
-              f"- Outlier dipotong: {nclip} hari (batas {cap:.0f} unit/hari)",
-              f"- Tuning `min_samples_leaf` (MAE validasi): " + ", ".join(f"{k}→{v:.2f}" for k, v in grid.items()) + f" → **dipilih {leaf}**",
-              f"- Akurasi {pct(met['accuracy'])}, MAE {num(met['mae'])}, RMSE {num(met['rmse'])}, R² {num(met['r2'], 3)}",
-              f"- Baseline MAE {num(base['mae'])} → model **{pct(imp)} lebih baik**",
-              f"- Akurasi total per 7 hari ({wk['weeks']} minggu uji): model **{pct(wk['accuracy'])}**, baseline {pct(wkb['accuracy'])}", "",
-              f"![{name}]({img.split('/', 1)[1]})", ""]
+    L = ["# Laporan Training Model — StokPintar (versi 2, maksimal)", "",
+         f"Dilatih: **{trained_at}**  ", f"Dataset: **{meta['dataset']}** — {meta['url']}  ",
+         "Data asli toko online (Inggris), 01-12-2010 s/d 09-12-2011.", "",
+         "## Strategi", "",
+         f"1. **Pisahkan eceran & grosir.** Baris pesanan ≤ {RETAIL_MAX} unit = eceran (pola bisa dipelajari) → diprediksi model ML. "
+         f"Pesanan > {RETAIL_MAX} unit = grosir (mendadak) → cadangan stok dari rata-rata & variasi {GROSIR_WINDOW // 7} minggu terakhir.",
+         "2. **Kandidat model**: LR + RF (scikit-learn, 2 setelan), AutoETS (Nixtla statsforecast), Chronos-Bolt-Small (Amazon, AI pre-trained), dan semua ensemble-nya.",
+         f"3. **Seleksi model per produk** dengan backtest bergulir di periode validasi ({len(val_origins)} titik asal, prediksi {H} hari).",
+         f"4. **Evaluasi jujur** model terpilih di periode uji terpisah ({len(test_origins)} titik asal) — periode ini tidak dipakai saat memilih model.",
+         f"5. **Model final** dilatih dengan seluruh data; prediksi {FORECAST_DAYS} hari ke depan disimpan untuk website.", "",
+         "## Hasil di periode uji", "",
+         "| Produk | Model terpilih | Eceran: akurasi harian | Eceran: akurasi 7 hari | Baseline eceran 7 hari | Total (eceran + cadangan grosir): akurasi 7 hari | Baseline total 7 hari |",
+         "|---|---|---|---|---|---|---|"]
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img) in report:
+        L.append(f"| {p} | {best} | {pct(tsel['accuracy'])} | {pct(tsel['acc_7d'])} | {pct(tbase['acc_7d'])} | {pct(ttot['acc_7d'])} | {pct(ttotb['acc_7d'])} |")
+    L += ["", "Akurasi = 1 − total error absolut / total penjualan aktual. Baseline = rata-rata hari yang sama 4 minggu terakhir.", "",
+          "## Detail per produk", ""]
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img) in report:
+        top = sorted(vs, key=lambda m: -(vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2)[:5]
+        L += [f"### {p}", "", f"- Nama asli: `{info[p]['orig']}` · porsi eceran {info[p]['retail_share']:.1f}% dari volume",
+              f"- **Model terpilih: {best}**", "", "| Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |",
+              "|---|---|---|---|---|"]
+        for m in top:
+            L.append(f"| {m} | {pct(vs[m]['accuracy'])} | {pct(vs[m]['acc_7d'])} | {pct(ts[m]['accuracy'])} | {pct(ts[m]['acc_7d'])} |")
+        L += ["", f"- Eceran (uji): MAE {tsel['mae']:.2f}, RMSE {tsel['rmse']:.2f}, R² {tsel['r2']:.3f}",
+              f"- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari {pct(ttot['acc_7d'])} vs baseline {pct(ttotb['acc_7d'])}",
+              "", f"![{p}]({img.split('/', 1)[1]})", ""]
     with open(os.path.join(BASE, "laporan/training_report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L))
-    size = os.path.getsize(os.path.join(BASE, "docs/model/trained_model.json")) / 1e6
-    print(f"\nSelesai. trained_model.json = {size:.2f} MB, {len(rows)} baris data harian.")
+    print(f"\nSelesai. trained_model.json = {os.path.getsize(os.path.join(BASE, 'docs/model/trained_model.json')) / 1e6:.2f} MB")
 
 
 if __name__ == "__main__":

@@ -262,13 +262,23 @@ const ML = (() => {
   function loadTrained(p) {
     const t0 = toDay(p.t0), trees = p.trees;
     const predTree = (tr, x) => { let i = 0; while (tr.f[i] >= 0) i = x[tr.f[i]] <= tr.t[i] ? tr.l[i] : tr.r[i]; return tr.t[i]; };
+    const lrrf = day => {
+      const x = features(day).map(Math.fround);   // scikit-learn memakai float32 untuk fitur pohon
+      let s = 0;
+      for (const tr of trees) s += predTree(tr, x);
+      return Math.max(0, p.intercept + p.coef * (day - t0) + s / trees.length);
+    };
+    // v2: prediksi eceran dari model terpilih (disimpan 60 hari) + cadangan grosir rata-rata
+    const fcStart = p.forecast ? toDay(p.forecast.start) : null;
+    const grosir = p.grosir ? p.grosir.daily_rate : 0;
+    const predictRetail = day => {
+      if (fcStart !== null && day >= fcStart && day < fcStart + p.forecast.values.length) return p.forecast.values[day - fcStart];
+      return lrrf(day);
+    };
     return {
-      predict(day) {
-        const x = features(day).map(Math.fround);   // scikit-learn memakai float32 untuk fitur pohon
-        let s = 0;
-        for (const tr of trees) s += predTree(tr, x);
-        return Math.max(0, p.intercept + p.coef * (day - t0) + s / trees.length);
-      },
+      predictRetail,
+      grosirRate: grosir,
+      predict(day) { return predictRetail(day) + grosir; },
     };
   }
 
