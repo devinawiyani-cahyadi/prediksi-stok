@@ -256,5 +256,21 @@ const ML = (() => {
     return { rows, stocks };
   }
 
-  return { MIN_DAYS, HARI, FEATURE_NAMES, toDay, toStr, dateParts, dailySeries, trainAndEvaluate, recommend, generateSample };
+  // ---------- model terlatih hasil train.py (scikit-learn) ----------
+  // Format pohon: f = indeks fitur (-1 = daun), t = threshold (nilai prediksi untuk daun), l/r = anak kiri/kanan.
+  // Aturan sama dengan scikit-learn: x[f] <= t -> kiri.
+  function loadTrained(p) {
+    const t0 = toDay(p.t0), trees = p.trees;
+    const predTree = (tr, x) => { let i = 0; while (tr.f[i] >= 0) i = x[tr.f[i]] <= tr.t[i] ? tr.l[i] : tr.r[i]; return tr.t[i]; };
+    return {
+      predict(day) {
+        const x = features(day).map(Math.fround);   // scikit-learn memakai float32 untuk fitur pohon
+        let s = 0;
+        for (const tr of trees) s += predTree(tr, x);
+        return Math.max(0, p.intercept + p.coef * (day - t0) + s / trees.length);
+      },
+    };
+  }
+
+  return { MIN_DAYS, HARI, FEATURE_NAMES, toDay, toStr, dateParts, dailySeries, trainAndEvaluate, recommend, generateSample, loadTrained };
 })();

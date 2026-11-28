@@ -4,6 +4,13 @@
 Versi online (folder `docs/`) berjalan penuh di browser: model ML ditulis ulang dalam JavaScript (`docs/ml.js`),
 data tersimpan di browser masing-masing pengunjung. Versi Python/Flask ada di `app.py` + `model.py`.
 
+## 🧠 Model terlatih dengan data penjualan asli
+Model dilatih dengan dataset **Online Retail** (UCI Machine Learning Repository, CC BY 4.0 —
+https://archive.ics.uci.edu/dataset/352/online+retail): 541.909 transaksi asli toko online di Inggris, Des 2010 – Des 2011.
+- Skrip training: `train.py` (scikit-learn) → model disimpan di `docs/model/trained_model.json` (dipakai website) dan `models/trained_model.pkl`.
+- Laporan lengkap + grafik: [`laporan/training_report.md`](laporan/training_report.md).
+- Website otomatis memakai model terlatih ini untuk data asli; untuk data yang diinput sendiri, model dilatih ulang langsung di browser.
+
 Aplikasi web untuk:
 1. **Input data penjualan sebelumnya** — manual atau upload CSV (+ data contoh 1 tahun).
 2. **Prediksi tanggal tertentu → rekomendasi stok** — pilih produk & tanggal, model ML memprediksi penjualan lalu menghitung berapa unit yang harus distok/dipesan.

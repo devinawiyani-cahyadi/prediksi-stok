@@ -30,7 +30,45 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { /* storage penuh / diblokir */ } }
   function load() {
     try { DB = JSON.parse(localStorage.getItem(KEY)); } catch (e) { DB = null; }
-    if (!DB || !Array.isArray(DB.sales)) { DB = { sales: [], stock: {}, alerts: [], nextId: 1 }; seedSample(); }
+    if (!DB || !Array.isArray(DB.sales)) DB = { sales: [], stock: {}, alerts: [], nextId: 1, imports: [] };
+  }
+
+  // ------------------------------------------- data asli + model terlatih (dari train.py)
+  let TRAINED = null;      // isi docs/model/trained_model.json
+  let REAL_ROWS = null;    // isi docs/data/penjualan_online_retail.csv
+  async function loadAssets() {
+    const [m, d] = await Promise.all([
+      fetch('model/trained_model.json').then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch('data/penjualan_online_retail.csv').then(r => r.ok ? r.text() : null).catch(() => null),
+    ]);
+    TRAINED = m;
+    if (d) {
+      REAL_ROWS = d.trim().split(/\r?\n/).slice(1).map(l => {
+        const [date, product, quantity, price] = l.split(',');
+        return { date, product, quantity: Number(quantity), price: Number(price) };
+      });
+    }
+  }
+  // Data bawaan yang belum pernah diubah pengguna boleh diganti otomatis dengan data asli.
+  const isUntouchedDefault = () => !DB.sales.length ||
+    (!(DB.imports || []).length && DB.sales.every(s => !s.src || s.src === 'contoh'));
+  function seedReal() {
+    if (!REAL_ROWS) return false;
+    DB.sales = REAL_ROWS.map((r, i) => ({ id: i + 1, ...r, src: 'asli' }));
+    DB.nextId = REAL_ROWS.length + 1;
+    DB.imports = [];
+    DB.stock = {};
+    const lastDay = Math.max(...REAL_ROWS.map(r => toDay(r.date)));
+    for (const p of [...new Set(REAL_ROWS.map(r => r.product))]) {
+      const recent = REAL_ROWS.filter(r => r.product === p && toDay(r.date) > lastDay - 28);
+      const avg = recent.reduce((a, r) => a + r.quantity, 0) / 28;
+      DB.stock[p] = { current_stock: Math.round(avg * 8), min_stock: Math.round(avg * 3), lead_time: 3, updated_at: nowStr() };
+    }
+    DB.alerts = [];
+    DB.dataset = 'uci';
+    modelCache.clear();
+    save();
+    return true;
   }
   function seedSample() {
     const { rows, stocks } = ML.generateSample(todayDay() - 1);
@@ -40,17 +78,27 @@
     DB.stock = {};
     for (const s of stocks) DB.stock[s.product] = { current_stock: s.stock, min_stock: s.min, lead_time: s.lead, updated_at: nowStr() };
     DB.alerts = [];
+    DB.dataset = 'simulasi';
     modelCache.clear();
     save();
   }
-  const products = () => [...new Set([...DB.sales.map(s => s.product), ...Object.keys(DB.stock)])].sort();
+  const products =() => [...new Set([...DB.sales.map(s => s.product), ...Object.keys(DB.stock)])].sort();
   const salesOf = p => p ? DB.sales.filter(s => s.product === p) : DB.sales;
 
   // ------------------------------------------------------- model (dengan cache)
   const modelCache = new Map();
   function getModel(product, series) {
-    const key = `${product}|${series.start}|${series.values.length}|${series.values.reduce((a, b) => a + b, 0)}`;
-    if (!modelCache.has(key)) modelCache.set(key, ML.trainAndEvaluate(series));
+    const sum = series.values.reduce((a, b) => a + b, 0);
+    const key = `${product}|${series.start}|${series.values.length}|${sum}`;
+    if (!modelCache.has(key)) {
+      // Pakai model terlatih (train.py) kalau datanya sama persis dengan data training.
+      const t = TRAINED && TRAINED.products[product];
+      if (t && toDay(t.series.start) === series.start && t.series.length === series.values.length && Math.abs(t.series.sum - sum) < 1e-6) {
+        modelCache.set(key, { model: ML.loadTrained(t), metrics: t.metrics, pretrained: true, info: t });
+      } else {
+        modelCache.set(key, { ...ML.trainAndEvaluate(series), pretrained: false });
+      }
+    }
     return modelCache.get(key);
   }
 
@@ -196,7 +244,7 @@
         <p class="text-muted">Masukkan data penjualan sebelumnya atau coba dengan data contoh.</p>
         <div class="d-flex justify-content-center gap-2"><a href="#input" class="btn btn-primary">Input Data</a>
         <button class="btn btn-outline-primary" id="btnSample">Muat Data Contoh</button></div></div>`);
-      $('#btnSample').onclick = () => { seedSample(); checkAlerts(); flash('Data contoh dimuat.'); route(); };
+      $('#btnSample').onclick = () => { if (!seedReal()) seedSample(); checkAlerts(); flash('Data contoh dimuat.'); route(); };
       return;
     }
     const lastD = Math.max(...sales.map(s => toDay(s.date)));
@@ -261,7 +309,7 @@
   // ------------------------------------------------------------------- input
   let inputFilter = { product: '', src: '' };
   const srcOf = r => r.src || 'contoh';
-  const SRC_BADGE = { csv: ['primary', 'CSV'], manual: ['success', 'Manual'], contoh: ['secondary', 'Contoh'] };
+  const SRC_BADGE = { csv: ['primary', 'CSV'], manual: ['success', 'Manual'], contoh: ['secondary', 'Simulasi'], asli: ['info', 'Data asli'] };
 
   function importHistory() {
     const imps = (DB.imports || []).slice().reverse();
@@ -303,7 +351,7 @@
       || '<tr><td colspan="7" class="text-center text-muted">Tidak ada data untuk filter ini.</td></tr>';
     const impOpts = (DB.imports || []).slice().reverse().map(im =>
       `<option value="imp:${im.id}" ${fl.src === 'imp:' + im.id ? 'selected' : ''}>CSV: ${esc(im.file)} (${esc(im.time)})</option>`).join('');
-    const srcOpts = [['', 'Semua sumber'], ['csv', 'Semua dari CSV'], ['manual', 'Input manual'], ['contoh', 'Data contoh']]
+    const srcOpts = [['', 'Semua sumber'], ['csv', 'Semua dari CSV'], ['manual', 'Input manual'], ['asli', 'Data asli (UCI)'], ['contoh', 'Data simulasi']]
       .map(([v, l]) => `<option value="${v}" ${fl.src === v ? 'selected' : ''}>${l}</option>`).join('') + impOpts;
 
     render(`<h4 class="mb-3 page-title">Input Data Penjualan Sebelumnya</h4>${datalist()}
@@ -327,7 +375,8 @@
 2026-01-01,Beras 5kg,42,68000
 2026-01-02,Beras 5kg,38,68000</pre>
           <a class="small" href="contoh_format.csv" download><i class="bi bi-download"></i> Unduh contoh CSV</a><hr>
-          <button class="btn btn-outline-secondary btn-sm" id="btnSample"><i class="bi bi-stars"></i> Muat Ulang Data Contoh (1 tahun, 3 produk)</button>
+          <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary btn-sm" id="btnReal"><i class="bi bi-database-check"></i> Muat Data Asli + Model Terlatih</button>
+          <button class="btn btn-outline-secondary btn-sm" id="btnSample"><i class="bi bi-stars"></i> Muat Data Simulasi</button></div>
         </div></div></div>
       </div>
       ${importHistory()}
@@ -405,8 +454,15 @@
       route();
     };
     $('#btnSample').onclick = () => {
-      if (!confirm('Semua data akan diganti dengan data contoh. Lanjutkan?')) return;
-      seedSample(); checkAlerts(); flash('Data contoh dimuat: 3 produk, 1 tahun.'); route();
+      if (!confirm('Semua data akan diganti dengan data simulasi. Lanjutkan?')) return;
+      seedSample(); checkAlerts(); flash('Data simulasi dimuat: 3 produk, 1 tahun.'); route();
+    };
+    const br = $('#btnReal');
+    if (br) br.onclick = () => {
+      if (!confirm('Semua data akan diganti dengan data penjualan asli (UCI Online Retail). Lanjutkan?')) return;
+      if (seedReal()) { checkAlerts(); flash('Data asli dimuat: 4 produk, Des 2010 – Des 2011. Model terlatih siap dipakai.'); }
+      else flash('Data asli gagal dimuat. Periksa koneksi internet.', 'danger');
+      route();
     };
     const clr = $('#btnClear');
     if (clr) clr.onclick = () => {
@@ -466,7 +522,8 @@
   function pagePrediksi(params) {
     const prods = products();
     const lastAll = DB.sales.length ? Math.max(...DB.sales.map(s => toDay(s.date))) : todayDay() - 1;
-    if (!predForm) predForm = { product: prods[0] || '', target: toStr(lastAll + 1), coverage: 7, service: '1.65', stock: '' };
+    const nextOpen = ML.dateParts(lastAll + 1).dow === 5 ? lastAll + 2 : lastAll + 1;   // lewati Sabtu (toko data asli tutup)
+    if (!predForm) predForm = { product: prods[0] || '', target: toStr(DB.dataset === 'uci' ? nextOpen : lastAll + 1), coverage: 7, service: '1.65', stock: '' };
     if (params.get('product')) { predForm.product = params.get('product'); predForm.stock = ''; }
     if (predForm.stock === '' && DB.stock[predForm.product]) predForm.stock = DB.stock[predForm.product].current_stock;
     const svc = [['1.28', '90%'], ['1.65', '95%'], ['2.33', '99%']];
@@ -511,7 +568,8 @@
     const last = series.start + series.values.length - 1;
     if (target > last + 365) return warn('Tanggal prediksi maksimal 1 tahun setelah data terakhir.');
 
-    const { model, metrics: m } = getModel(f.product, series);
+    const mdl = getModel(f.product, series);
+    const { model, metrics: m } = mdl;
     const r = ML.recommend(series, model, m, target, coverage, cur, z);
     const service = { 1.28: '90%', 1.65: '95%', 2.33: '99%' }[z] || `z=${z}`;
 
@@ -555,13 +613,26 @@
             <thead><tr><th>Tanggal</th><th class="text-end">Prediksi (unit)</th></tr></thead>
             <tbody>${r.window.map(w => `<tr><td>${tgl(w.d)}</td><td class="text-end">${num(w.v, 1)}</td></tr>`).join('')}</tbody>
             <tfoot><tr class="fw-bold"><td>Total</td><td class="text-end">${num(r.demand, 1)}</td></tr></tfoot></table></div></div></div>
-        <div class="col-lg-7"><div class="card h-100"><div class="card-header">Evaluasi Model Machine Learning</div><div class="card-body">
+        <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex flex-wrap justify-content-between gap-1">
+          Evaluasi Model Machine Learning
+          ${mdl.pretrained
+            ? `<span class="badge text-bg-success"><i class="bi bi-patch-check"></i> Model terlatih (${esc(TRAINED.meta.trained_at.slice(0, 10))})</span>`
+            : '<span class="badge text-bg-secondary"><i class="bi bi-cpu"></i> Dilatih langsung di browser</span>'}</div><div class="card-body">
           <div class="row text-center g-2 mb-3">
-            ${metric('Akurasi', m.accuracy !== null ? num(m.accuracy, 1) + '%' : '-')}${metric('MAE', num(m.mae, 2))}
+            ${metric('Akurasi harian', m.accuracy !== null ? num(m.accuracy, 1) + '%' : '-')}${metric('MAE', num(m.mae, 2))}
             ${metric('RMSE', num(m.rmse, 2))}${metric('R²', m.r2 !== null ? num(m.r2, 3) : '-')}</div>
+          ${mdl.pretrained && m.weekly ? `<div class="row text-center g-2 mb-3">
+            ${metric('Akurasi total 7 hari', num(m.weekly.accuracy, 1) + '%')}
+            ${metric('Baseline 7 hari', num(m.weeklyBaseline.accuracy, 1) + '%')}
+            ${metric('MAE baseline', num(m.baseline.mae, 2))}
+            ${metric('Lebih baik dari baseline', (m.improvement >= 0 ? '+' : '') + num(m.improvement, 1) + '%')}</div>` : ''}
           <div class="chart-box sm"><canvas id="cEval"></canvas></div>
-          <p class="small text-muted mt-2 mb-0">Model: Linear Regression (tren) + Random Forest 100 pohon (pola musiman). Dilatih dengan ${m.trainDays} hari,
-            diuji pada ${m.testDays} hari terakhir. Tren: ${m.slope >= 0 ? '+' : ''}${num(m.slope, 3)} unit/hari. Akurasi = 1 − MAE / rata-rata penjualan aktual.</p>
+          <p class="small text-muted mt-2 mb-0">${mdl.pretrained
+            ? `Dilatih dengan <b>data penjualan asli</b> (${esc(TRAINED.meta.dataset)}, produk asli: <i>${esc(mdl.info.original_name)}</i>) memakai scikit-learn di <code>train.py</code>.
+               Linear Regression (tren) + Random Forest 100 pohon, min_samples_leaf = ${mdl.info.min_samples_leaf} (hasil tuning).
+               Latih ${m.trainDays} hari, uji ${m.testDays} hari terakhir. Baseline = rata-rata hari yang sama 4 minggu sebelumnya.`
+            : `Model: Linear Regression (tren) + Random Forest 100 pohon (pola musiman), dilatih dari data di browser ini. Latih ${m.trainDays} hari,
+               uji ${m.testDays} hari terakhir.`} Tren: ${m.slope >= 0 ? '+' : ''}${num(m.slope, 3)} unit/hari. Akurasi = 1 − MAE / rata-rata penjualan aktual.</p>
         </div></div></div>
       </div>`;
 
@@ -742,7 +813,11 @@
 
   load();
   refreshNotifBtn();
-  route();
-  setTimeout(() => { checkAlerts(); if (location.hash.startsWith('#alerts') || !location.hash || location.hash === '#dashboard') route(); }, 50);
+  loadAssets().then(() => {
+    // Pengunjung baru / data bawaan yang belum diubah -> pakai data asli + model terlatih.
+    if (DB.dataset !== 'uci' && isUntouchedDefault()) { if (!seedReal() && !DB.sales.length) seedSample(); }
+    route();
+    setTimeout(() => { checkAlerts(); if (location.hash.startsWith('#alerts') || !location.hash || location.hash === '#dashboard') route(); }, 50);
+  });
   setInterval(checkAlerts, 30 * 60 * 1000);
 })();
