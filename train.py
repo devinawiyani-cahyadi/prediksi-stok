@@ -53,13 +53,16 @@ PRODUCTS = {  # StockCode: nama tampilan (Indonesia)
     "84879": "Hiasan Burung Warna-warni",
     "22423": "Rak Kue 3 Tingkat",
 }
-BASE_MODELS = ["LR+RF (leaf 3)", "LR+RF (leaf 8)", "AutoETS", "Chronos-Bolt"]
+LRRF_LEAVES = [8, 20, 40]   # makin besar = makin "direm" (anti-overfitting)
+BASE_MODELS = [f"LR+RF (leaf {k})" for k in LRRF_LEAVES] + ["AutoETS", "Chronos-Bolt", "Rata-rata 4 minggu"]
+OVERFIT_TOL = 5.0           # selisih akurasi latih - validasi (poin) yang masih ditoleransi
+OVERFIT_PENALTY = 0.5       # pengurang skor per poin selisih di atas toleransi
 
 
 # ------------------------------------------------------------------ model dasar
 def fit_lrrf(series, leaf):
     m = SalesForecaster()
-    m.rf.set_params(min_samples_leaf=leaf, n_estimators=100, random_state=42)
+    m.rf.set_params(min_samples_leaf=leaf, n_estimators=100, max_features=0.7, random_state=42)
     return m.fit(series)
 
 
@@ -95,10 +98,11 @@ def base_forecasts(series_list, h):
     out = [{} for _ in series_list]
     ets, chr_ = forecast_ets(series_list, h), forecast_chronos(series_list, h)
     for i, s in enumerate(series_list):
-        out[i]["LR+RF (leaf 3)"] = forecast_lrrf(s, h, 3)
-        out[i]["LR+RF (leaf 8)"] = forecast_lrrf(s, h, 8)
+        for k in LRRF_LEAVES:
+            out[i][f"LR+RF (leaf {k})"] = forecast_lrrf(s, h, k)
         out[i]["AutoETS"] = ets[i]
         out[i]["Chronos-Bolt"] = chr_[i]
+        out[i]["Rata-rata 4 minggu"] = seasonal_naive(s, h)
     return out
 
 
@@ -114,8 +118,13 @@ def all_candidates(base):
 
 
 def seasonal_naive(series, h):
+    """Rata-rata hari yang sama pada 4 minggu terakhir yang tersedia (berlaku juga untuk horizon > 28 hari)."""
     y = series.values
-    return np.array([np.mean([y[len(y) - 1 + k - 7 * j] for j in range(1, 5) if k - 7 * j <= 0]) for k in range(1, h + 1)])
+    out = []
+    for k in range(1, h + 1):
+        j0 = -(-k // 7)  # minggu pertama yang sudah ada datanya
+        out.append(np.mean([y[len(y) - 1 + k - 7 * j] for j in range(j0, j0 + 4)]))
+    return np.array(out)
 
 
 # ------------------------------------------------------------------- evaluasi
@@ -204,7 +213,22 @@ def main(csv_path):
     for i, p in enumerate(names):
         # ---- pilih model: rata-rata akurasi harian & 7 hari pada periode validasi
         vs = {m: score(val[p]["actual"], preds) for m, preds in val[p]["cands"].items()}
-        best = max(vs, key=lambda m: (vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2)
+        # cek overfitting tiap varian LR+RF: akurasi di data latih vs di validasi
+        train_part = retail[p].iloc[:val_start]
+        gap = {}
+        for k in LRRF_LEAVES:
+            f = fit_lrrf(train_part, k)
+            tr_acc = float((1 - np.abs(train_part.values - f.predict(train_part.index)).sum() / train_part.sum()) * 100)
+            gap[f"LR+RF (leaf {k})"] = {"train": tr_acc, "val": vs[f"LR+RF (leaf {k})"]["accuracy"],
+                                        "gap": tr_acc - vs[f"LR+RF (leaf {k})"]["accuracy"]}
+
+        def penalty(m):
+            parts = m.replace("Ensemble: ", "").split(" + ")
+            w = 1 / len(parts)
+            return sum(w * OVERFIT_PENALTY * max(0.0, gap[x]["gap"] - OVERFIT_TOL) for x in parts if x in gap)
+
+        sel_score = {m: (vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2 - penalty(m) for m in vs}
+        best = max(sel_score, key=sel_score.get)
         ts = {m: score(test[p]["actual"], preds) for m, preds in test[p]["cands"].items()}
         tsel = ts[best]
         tbase = score(test[p]["actual"], test[p]["baseline"])
@@ -215,9 +239,15 @@ def main(csv_path):
         ttotal_base = score(test[p]["actual_total"], tot_base)
 
         # ---- model final
-        leaf = 3 if "leaf 3" in best else 8
+        leaf = next((k for k in LRRF_LEAVES if f"leaf {k})" in best), min(gap, key=lambda x: gap[x]["gap"]).split("leaf ")[1].rstrip(")"))
+        leaf = int(leaf)
         lrrf = fit_lrrf(retail[p], leaf)
         sk_models[p] = lrrf
+        # cek akhir overfitting komponen LR+RF: latih s/d awal periode uji, ukur di latih vs uji
+        tr_p, te_p = retail[p].iloc[:test_start], retail[p].iloc[test_start:]
+        f_chk = fit_lrrf(tr_p, leaf)
+        acc_of = lambda s, pr: float((1 - np.abs(s.values - pr).sum() / s.sum()) * 100)  # noqa: E731
+        final_train_acc, final_test_acc = acc_of(tr_p, f_chk.predict(tr_p.index)), acc_of(te_p, f_chk.predict(te_p.index))
         fc = all_candidates(full_bases[i])[best]
         g_hist = grosir[p].iloc[-GROSIR_WINDOW:]
         # data grafik evaluasi: 7 hari pertama dari setiap titik asal uji (berurutan)
@@ -252,6 +282,8 @@ def main(csv_path):
                 "candidates_val": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in vs.items()},
                 "candidates_test": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in ts.items()},
                 "testDates": ev_dates, "testActual": ev_act, "testPred": ev_pred,
+                "overfit": {"lrrf": gap, "selected_val": vs[best]["accuracy"], "selected_test": tsel["accuracy"],
+                            "final_leaf": leaf, "final_train": final_train_acc, "final_test": final_test_acc},
             },
         }
         rows += [(d.strftime("%Y-%m-%d"), p, int(v), info[p]["price"]) for d, v in total[p].items() if v > 0]
@@ -264,7 +296,8 @@ def main(csv_path):
         ax.set_ylabel("Unit / hari"); ax.legend(loc="upper left", fontsize=8); ax.grid(alpha=.3)
         fig.tight_layout(); img = f"laporan/{info[p]['code']}.png"
         fig.savefig(os.path.join(BASE, img), dpi=110); plt.close(fig)
-        report.append((p, best, vs, ts, tsel, tbase, ttotal, ttotal_base, img))
+        report.append((p, best, vs, ts, tsel, tbase, ttotal, ttotal_base, img, gap, final_train_acc, final_test_acc, leaf))
+        print(f"  {p:28s} overfit-cek LR+RF leaf {leaf}: latih {final_train_acc:.1f}% -> uji {final_test_acc:.1f}% (selisih {final_train_acc - final_test_acc:+.1f})")
         print(f"  {p:28s} terpilih: {best:45s} eceran harian {tsel['accuracy']:.1f}% | 7 hari {tsel['acc_7d']:.1f}% "
               f"(baseline {tbase['acc_7d']:.1f}%) | total 7 hari {ttotal['acc_7d']:.1f}% (baseline {ttotal_base['acc_7d']:.1f}%)")
 
@@ -297,11 +330,19 @@ def main(csv_path):
          "## Hasil di periode uji", "",
          "| Produk | Model terpilih | Eceran: akurasi harian | Eceran: akurasi 7 hari | Baseline eceran 7 hari | Total (eceran + cadangan grosir): akurasi 7 hari | Baseline total 7 hari |",
          "|---|---|---|---|---|---|---|"]
-    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img) in report:
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, *_r) in report:
         L.append(f"| {p} | {best} | {pct(tsel['accuracy'])} | {pct(tsel['acc_7d'])} | {pct(tbase['acc_7d'])} | {pct(ttot['acc_7d'])} | {pct(ttotb['acc_7d'])} |")
     L += ["", "Akurasi = 1 − total error absolut / total penjualan aktual. Baseline = rata-rata hari yang sama 4 minggu terakhir.", "",
-          "## Detail per produk", ""]
-    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img) in report:
+          "## Cek overfitting", "",
+          f"Pemilihan model memberi hukuman pada kandidat LR+RF yang akurasi latihnya > {OVERFIT_TOL:.0f} poin di atas akurasi validasi.", "",
+          "| Produk | Model terpilih: validasi → uji | Komponen LR+RF (leaf) | LR+RF: akurasi latih → uji | Selisih | Status |",
+          "|---|---|---|---|---|---|"]
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, gap, ftr, fte, leaf) in report:
+        d = ftr - fte
+        st = "✅ tidak overfitting" if d <= OVERFIT_TOL else ("⚠️ sedikit" if d <= 10 else "❌ overfitting")
+        L.append(f"| {p} | {pct(vs[best]['accuracy'])} → {pct(tsel['accuracy'])} | {leaf} | {pct(ftr)} → {pct(fte)} | {d:+.1f} poin | {st} |")
+    L += ["", "## Detail per produk", ""]
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, *_r) in report:
         top = sorted(vs, key=lambda m: -(vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2)[:5]
         L += [f"### {p}", "", f"- Nama asli: `{info[p]['orig']}` · porsi eceran {info[p]['retail_share']:.1f}% dari volume",
               f"- **Model terpilih: {best}**", "", "| Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |",

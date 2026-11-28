@@ -1,6 +1,6 @@
 # Laporan Training Model — StokPintar (versi 2, maksimal)
 
-Dilatih: **2026-11-29 00:55**  
+Dilatih: **2026-11-29 01:08**  
 Dataset: **Online Retail — UCI Machine Learning Repository (CC BY 4.0)** — https://archive.ics.uci.edu/dataset/352/online+retail  
 Data asli toko online (Inggris), 01-12-2010 s/d 09-12-2011.
 
@@ -16,48 +16,59 @@ Data asli toko online (Inggris), 01-12-2010 s/d 09-12-2011.
 
 | Produk | Model terpilih | Eceran: akurasi harian | Eceran: akurasi 7 hari | Baseline eceran 7 hari | Total (eceran + cadangan grosir): akurasi 7 hari | Baseline total 7 hari |
 |---|---|---|---|---|---|---|
-| Tempat Lilin Hati Putih | Ensemble: LR+RF (leaf 8) + Chronos-Bolt | 43.6% | 67.7% | 71.7% | 52.3% | 54.7% |
-| Tas Jumbo Merah Retrospot | Ensemble: LR+RF (leaf 8) + AutoETS | 51.9% | 85.3% | 82.2% | 51.9% | 52.0% |
-| Hiasan Burung Warna-warni | Ensemble: LR+RF (leaf 8) + AutoETS | 57.9% | 84.9% | 84.6% | 61.4% | 60.5% |
-| Rak Kue 3 Tingkat | Ensemble: AutoETS + Chronos-Bolt | 57.2% | 80.8% | 80.6% | 75.2% | 74.8% |
+| Tempat Lilin Hati Putih | LR+RF (leaf 40) | 38.0% | 64.8% | 70.6% | 51.5% | 54.4% |
+| Tas Jumbo Merah Retrospot | Ensemble: LR+RF (leaf 8) + AutoETS + Rata-rata 4 minggu | 52.1% | 85.5% | 83.6% | 52.0% | 52.3% |
+| Hiasan Burung Warna-warni | Ensemble: LR+RF (leaf 8) + AutoETS | 57.3% | 85.5% | 84.2% | 61.6% | 60.3% |
+| Rak Kue 3 Tingkat | Ensemble: AutoETS + Chronos-Bolt + Rata-rata 4 minggu | 57.5% | 81.3% | 81.7% | 75.2% | 75.4% |
 
 Akurasi = 1 − total error absolut / total penjualan aktual. Baseline = rata-rata hari yang sama 4 minggu terakhir.
+
+## Cek overfitting
+
+Pemilihan model memberi hukuman pada kandidat LR+RF yang akurasi latihnya > 5 poin di atas akurasi validasi.
+
+| Produk | Model terpilih: validasi → uji | Komponen LR+RF (leaf) | LR+RF: akurasi latih → uji | Selisih | Status |
+|---|---|---|---|---|---|
+| Tempat Lilin Hati Putih | 38.9% → 38.0% | 40 | 37.2% → 37.4% | -0.2 poin | ✅ tidak overfitting |
+| Tas Jumbo Merah Retrospot | 58.7% → 52.1% | 8 | 54.1% → 49.3% | +4.9 poin | ✅ tidak overfitting |
+| Hiasan Burung Warna-warni | 46.7% → 57.3% | 8 | 50.6% → 55.3% | -4.7 poin | ✅ tidak overfitting |
+| Rak Kue 3 Tingkat | 47.0% → 57.5% | 40 | 35.1% → 51.6% | -16.5 poin | ✅ tidak overfitting |
 
 ## Detail per produk
 
 ### Tempat Lilin Hati Putih
 
 - Nama asli: `WHITE HANGING HEART T-LIGHT HOLDER` · porsi eceran 51.9% dari volume
-- **Model terpilih: Ensemble: LR+RF (leaf 8) + Chronos-Bolt**
+- **Model terpilih: LR+RF (leaf 40)**
 
 | Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |
 |---|---|---|---|---|
-| Ensemble: LR+RF (leaf 8) + Chronos-Bolt | 39.2% | 78.4% | 43.6% | 67.7% |
-| Ensemble: LR+RF (leaf 8) + AutoETS + Chronos-Bolt | 40.3% | 77.0% | 45.3% | 73.3% |
-| Chronos-Bolt | 39.5% | 77.5% | 42.7% | 70.7% |
-| Ensemble: LR+RF (leaf 3) + AutoETS + Chronos-Bolt | 40.1% | 76.3% | 46.4% | 74.0% |
-| Ensemble: LR+RF (leaf 3) + Chronos-Bolt | 38.8% | 77.5% | 45.0% | 69.1% |
+| LR+RF (leaf 40) | 38.9% | 84.5% | 38.0% | 64.8% |
+| Ensemble: LR+RF (leaf 40) + Chronos-Bolt | 40.4% | 81.2% | 41.3% | 68.8% |
+| Ensemble: LR+RF (leaf 8) + Chronos-Bolt + Rata-rata 4 minggu | 41.2% | 80.0% | 45.0% | 70.1% |
+| Ensemble: LR+RF (leaf 40) + Rata-rata 4 minggu | 40.5% | 79.7% | 42.7% | 69.2% |
+| Ensemble: LR+RF (leaf 20) + AutoETS + Chronos-Bolt | 40.6% | 79.6% | 45.0% | 74.4% |
 
-- Eceran (uji): MAE 28.29, RMSE 38.36, R² 0.110
-- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 52.3% vs baseline 54.7%
+- Eceran (uji): MAE 31.14, RMSE 41.23, R² -0.028
+- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 51.5% vs baseline 54.4%
 
 ![Tempat Lilin Hati Putih](85123A.png)
 
 ### Tas Jumbo Merah Retrospot
 
 - Nama asli: `JUMBO BAG RED RETROSPOT` · porsi eceran 33.3% dari volume
-- **Model terpilih: Ensemble: LR+RF (leaf 8) + AutoETS**
+- **Model terpilih: Ensemble: LR+RF (leaf 8) + AutoETS + Rata-rata 4 minggu**
 
 | Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |
 |---|---|---|---|---|
-| Ensemble: LR+RF (leaf 8) + AutoETS | 57.7% | 82.9% | 51.9% | 85.3% |
-| Ensemble: LR+RF (leaf 3) + AutoETS + Chronos-Bolt | 58.4% | 81.9% | 53.2% | 85.7% |
-| Ensemble: LR+RF (leaf 3) + AutoETS | 58.1% | 82.1% | 52.1% | 85.2% |
-| Ensemble: LR+RF (leaf 8) + AutoETS + Chronos-Bolt | 57.9% | 82.2% | 53.2% | 85.2% |
-| Ensemble: LR+RF (leaf 8) + Chronos-Bolt | 57.4% | 82.2% | 53.0% | 85.2% |
+| Ensemble: LR+RF (leaf 8) + AutoETS + Rata-rata 4 minggu | 58.7% | 83.0% | 52.1% | 85.5% |
+| Rata-rata 4 minggu | 59.5% | 82.1% | 47.3% | 83.6% |
+| Ensemble: LR+RF (leaf 8) + Rata-rata 4 minggu | 58.5% | 83.1% | 51.0% | 85.3% |
+| Ensemble: AutoETS + Rata-rata 4 minggu | 59.1% | 82.3% | 52.0% | 84.5% |
+| Ensemble: LR+RF (leaf 20) + Rata-rata 4 minggu | 57.7% | 83.2% | 51.1% | 85.4% |
 
-- Eceran (uji): MAE 27.97, RMSE 34.31, R² 0.365
-- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 51.9% vs baseline 52.0%
+- Eceran (uji): MAE 27.87, RMSE 34.74, R² 0.349
+- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 52.0% vs baseline 52.3%
 
 ![Tas Jumbo Merah Retrospot](85099B.png)
 
@@ -68,31 +79,31 @@ Akurasi = 1 − total error absolut / total penjualan aktual. Baseline = rata-ra
 
 | Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |
 |---|---|---|---|---|
-| Ensemble: LR+RF (leaf 8) + AutoETS | 47.6% | 75.6% | 57.9% | 84.9% |
-| Ensemble: LR+RF (leaf 3) + AutoETS | 47.2% | 74.4% | 58.1% | 85.3% |
-| Ensemble: LR+RF (leaf 8) + AutoETS + Chronos-Bolt | 47.0% | 74.2% | 56.6% | 83.7% |
-| Ensemble: LR+RF (leaf 8) + Chronos-Bolt | 46.2% | 74.7% | 55.8% | 81.7% |
-| Ensemble: LR+RF (leaf 3) + AutoETS + Chronos-Bolt | 46.9% | 73.3% | 56.8% | 84.1% |
+| Ensemble: LR+RF (leaf 8) + AutoETS | 46.7% | 75.1% | 57.3% | 85.5% |
+| Ensemble: LR+RF (leaf 8) + AutoETS + Rata-rata 4 minggu | 47.5% | 73.6% | 58.3% | 85.2% |
+| Ensemble: LR+RF (leaf 8) + Rata-rata 4 minggu | 46.4% | 73.9% | 58.1% | 84.5% |
+| AutoETS | 48.1% | 71.9% | 57.7% | 86.1% |
+| Ensemble: LR+RF (leaf 40) + AutoETS + Rata-rata 4 minggu | 46.0% | 73.9% | 56.7% | 84.6% |
 
-- Eceran (uji): MAE 33.99, RMSE 44.42, R² 0.378
-- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 61.4% vs baseline 60.5%
+- Eceran (uji): MAE 34.49, RMSE 44.77, R² 0.369
+- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 61.6% vs baseline 60.3%
 
 ![Hiasan Burung Warna-warni](84879.png)
 
 ### Rak Kue 3 Tingkat
 
 - Nama asli: `REGENCY CAKESTAND 3 TIER` · porsi eceran 79.2% dari volume
-- **Model terpilih: Ensemble: AutoETS + Chronos-Bolt**
+- **Model terpilih: Ensemble: AutoETS + Chronos-Bolt + Rata-rata 4 minggu**
 
 | Kandidat (5 teratas di validasi) | Validasi harian | Validasi 7 hari | Uji harian | Uji 7 hari |
 |---|---|---|---|---|
-| Ensemble: AutoETS + Chronos-Bolt | 45.6% | 78.1% | 57.2% | 80.8% |
-| Chronos-Bolt | 46.2% | 75.6% | 53.6% | 79.0% |
-| AutoETS | 43.9% | 77.0% | 59.9% | 82.1% |
-| Ensemble: LR+RF (leaf 8) + AutoETS + Chronos-Bolt | 40.4% | 79.2% | 58.4% | 81.0% |
-| Ensemble: LR+RF (leaf 8) + Chronos-Bolt | 38.3% | 79.0% | 57.1% | 79.8% |
+| Ensemble: LR+RF (leaf 8) + Chronos-Bolt + Rata-rata 4 minggu | 44.1% | 81.2% | 57.3% | 80.8% |
+| Ensemble: AutoETS + Chronos-Bolt + Rata-rata 4 minggu | 47.0% | 78.2% | 57.5% | 81.3% |
+| Ensemble: AutoETS + Rata-rata 4 minggu | 46.7% | 78.3% | 58.3% | 81.9% |
+| Ensemble: LR+RF (leaf 20) + Chronos-Bolt + Rata-rata 4 minggu | 45.7% | 79.1% | 56.8% | 81.5% |
+| Ensemble: LR+RF (leaf 20) + AutoETS + Rata-rata 4 minggu | 45.2% | 79.4% | 58.8% | 82.8% |
 
-- Eceran (uji): MAE 11.85, RMSE 14.74, R² 0.466
-- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 75.2% vs baseline 74.8%
+- Eceran (uji): MAE 11.78, RMSE 14.74, R² 0.467
+- Total permintaan (uji, eceran + cadangan grosir): akurasi 7 hari 75.2% vs baseline 75.4%
 
 ![Rak Kue 3 Tingkat](22423.png)
