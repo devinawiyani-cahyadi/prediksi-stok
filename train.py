@@ -42,7 +42,30 @@ warnings.filterwarnings("ignore")
 BASE = os.path.dirname(os.path.abspath(__file__))
 GBP_TO_IDR = 20000       # asumsi kurs untuk menampilkan harga dalam Rupiah
 RETAIL_MAX = 48          # baris pesanan <= 48 unit = eceran
-GROSIR_WINDOW = 84       # cadangan grosir dari 12 minggu terakhir
+GROSIR_WINDOW = 84       # dipakai untuk variasi grosir (safety stock) & pembanding cara lama
+VAL_START_FRAC = 0.4     # periode validasi dimulai di 40% data (lebih panjang = pemilihan model lebih stabil)
+
+
+def _wk_median(a, weeks):
+    a = a[-7 * weeks:]
+    a = a[len(a) % 7:]
+    return float(np.median(a.reshape(-1, 7).sum(axis=1)) / 7) if len(a) >= 7 else float(a.mean())
+
+
+def _trimmed(a, days, q=0.9):
+    a = a[-days:]
+    return float(np.mean(np.minimum(a, np.quantile(a, q))))
+
+
+# cara memperkirakan cadangan grosir per hari (dipilih per produk lewat periode validasi)
+GROSIR_METHODS = {
+    "Rata-rata 4 minggu": lambda a: float(a[-28:].mean()),
+    "Rata-rata 8 minggu": lambda a: float(a[-56:].mean()),
+    "Rata-rata 12 minggu": lambda a: float(a[-84:].mean()),
+    "Rata-rata 26 minggu": lambda a: float(a[-182:].mean()),
+    "Median mingguan 12 minggu": lambda a: _wk_median(a, 12),
+    "Rata-rata terpangkas 12 minggu": lambda a: _trimmed(a, 84),
+}
 H = 14                   # horizon backtest (hari)
 STEP = 7                 # jarak titik asal backtest
 FORECAST_DAYS = 60       # prediksi yang disimpan untuk website
@@ -147,7 +170,7 @@ def score(actual_blocks, pred_blocks):
 
 def backtest(names, retail, grosir, origins_idx):
     """Jalankan backtest bergulir; kembalikan prediksi semua kandidat per produk."""
-    res = {p: {"actual": [], "actual_total": [], "grosir_rate": [], "baseline": [], "cands": {}} for p in names}
+    res = {p: {"actual": [], "actual_total": [], "grosir_rate": [], "grosir_hist": [], "baseline": [], "cands": {}} for p in names}
     any_s = retail[names[0]]
     for o in origins_idx:
         cutoff = any_s.index[o]
@@ -159,6 +182,7 @@ def backtest(names, retail, grosir, origins_idx):
             res[p]["actual_total"].append((r + g)[r.index > cutoff].values[:H])
             gh = g[g.index <= cutoff].iloc[-GROSIR_WINDOW:]
             res[p]["grosir_rate"].append(float(gh.mean()))
+            res[p]["grosir_hist"].append(g[g.index <= cutoff].values)
             res[p]["baseline"].append(seasonal_naive(hist[i], H))
             for m, v in all_candidates(bases[i]).items():
                 res[p]["cands"].setdefault(m, []).append(v)
@@ -197,7 +221,7 @@ def main(csv_path):
 
     n = len(retail[names[0]])
     test_start = n - max(7, int(n * 0.2))
-    val_start = test_start - max(7, int(n * 0.2))
+    val_start = int(n * VAL_START_FRAC)
     val_origins = list(range(val_start - 1, test_start - H, STEP))
     test_origins = list(range(test_start - 1, n - H, STEP))
     print(f"{n} hari | validasi {len(val_origins)} titik asal | uji {len(test_origins)} titik asal")
@@ -233,8 +257,17 @@ def main(csv_path):
         tsel = ts[best]
         tbase = score(test[p]["actual"], test[p]["baseline"])
         # total permintaan = prediksi eceran + cadangan grosir (rata-rata 12 minggu)
-        tot_pred = [pr + g for pr, g in zip(test[p]["cands"][best], test[p]["grosir_rate"])]
+        # pilih cara perkiraan grosir terbaik di periode VALIDASI (total = eceran + grosir)
+        gsel = {}
+        for gm, fn in GROSIR_METHODS.items():
+            pv = [pr + fn(h) for pr, h in zip(val[p]["cands"][best], val[p]["grosir_hist"])]
+            s = score(val[p]["actual_total"], pv)
+            gsel[gm] = (s["accuracy"] + s["acc_7d"]) / 2
+        gbest = max(gsel, key=gsel.get)
+        tot_pred = [pr + GROSIR_METHODS[gbest](h) for pr, h in zip(test[p]["cands"][best], test[p]["grosir_hist"])]
         ttotal = score(test[p]["actual_total"], tot_pred)
+        old_pred = [pr + g for pr, g in zip(test[p]["cands"][best], test[p]["grosir_rate"])]
+        ttotal_old = score(test[p]["actual_total"], old_pred)
         tot_base = [pr + g for pr, g in zip(test[p]["baseline"], test[p]["grosir_rate"])]
         ttotal_base = score(test[p]["actual_total"], tot_base)
 
@@ -267,7 +300,7 @@ def main(csv_path):
             "min_samples_leaf": leaf, "trees": [export_tree(e) for e in lrrf.rf.estimators_],
             "forecast": {"start": (retail[p].index[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
                          "values": [round(float(v), 3) for v in fc]},
-            "grosir": {"daily_rate": float(g_hist.mean()), "daily_std": float(g_hist.std()),
+            "grosir": {"daily_rate": GROSIR_METHODS[gbest](grosir[p].values), "method": gbest, "daily_std": float(g_hist.std()),
                        "retail_max": RETAIL_MAX, "retail_share": info[p]["retail_share"]},
             "series": {"start": total[p].index[0].strftime("%Y-%m-%d"), "length": len(total[p]),
                        "sum": float(total[p].sum())},
@@ -278,7 +311,7 @@ def main(csv_path):
                 "trainDays": val_start, "testDays": n - test_start, "slope": float(lrrf.trend.coef_[0]),
                 "weekly": {"accuracy": tsel["acc_7d"]}, "weeklyBaseline": {"accuracy": tbase["acc_7d"]},
                 "baseline": tbase, "improvement": (1 - tsel["mae"] / tbase["mae"]) * 100,
-                "total": ttotal, "totalBaseline": ttotal_base,
+                "total": ttotal, "totalBaseline": ttotal_base, "totalOldGrosir": ttotal_old,
                 "candidates_val": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in vs.items()},
                 "candidates_test": {m: {k: v[k] for k in ("accuracy", "acc_7d", "mae")} for m, v in ts.items()},
                 "testDates": ev_dates, "testActual": ev_act, "testPred": ev_pred,
@@ -296,8 +329,9 @@ def main(csv_path):
         ax.set_ylabel("Unit / hari"); ax.legend(loc="upper left", fontsize=8); ax.grid(alpha=.3)
         fig.tight_layout(); img = f"laporan/{info[p]['code']}.png"
         fig.savefig(os.path.join(BASE, img), dpi=110); plt.close(fig)
-        report.append((p, best, vs, ts, tsel, tbase, ttotal, ttotal_base, img, gap, final_train_acc, final_test_acc, leaf))
+        report.append((p, best, vs, ts, tsel, tbase, ttotal, ttotal_base, img, gap, final_train_acc, final_test_acc, leaf, gbest, ttotal_old))
         print(f"  {p:28s} overfit-cek LR+RF leaf {leaf}: latih {final_train_acc:.1f}% -> uji {final_test_acc:.1f}% (selisih {final_train_acc - final_test_acc:+.1f})")
+        print(f"  {p:28s} grosir: {gbest} -> total 7 hari {ttotal['acc_7d']:.1f}% (cara lama {ttotal_old['acc_7d']:.1f}%)")
         print(f"  {p:28s} terpilih: {best:45s} eceran harian {tsel['accuracy']:.1f}% | 7 hari {tsel['acc_7d']:.1f}% "
               f"(baseline {tbase['acc_7d']:.1f}%) | total 7 hari {ttotal['acc_7d']:.1f}% (baseline {ttotal_base['acc_7d']:.1f}%)")
 
@@ -322,7 +356,7 @@ def main(csv_path):
          "Data asli toko online (Inggris), 01-12-2010 s/d 09-12-2011.", "",
          "## Strategi", "",
          f"1. **Pisahkan eceran & grosir.** Baris pesanan ≤ {RETAIL_MAX} unit = eceran (pola bisa dipelajari) → diprediksi model ML. "
-         f"Pesanan > {RETAIL_MAX} unit = grosir (mendadak) → cadangan stok dari rata-rata & variasi {GROSIR_WINDOW // 7} minggu terakhir.",
+         f"Pesanan > {RETAIL_MAX} unit = grosir (mendadak) → cadangan stok; cara perkiraannya dipilih per produk di periode validasi.",
          "2. **Kandidat model**: LR + RF (scikit-learn, 2 setelan), AutoETS (Nixtla statsforecast), Chronos-Bolt-Small (Amazon, AI pre-trained), dan semua ensemble-nya.",
          f"3. **Seleksi model per produk** dengan backtest bergulir di periode validasi ({len(val_origins)} titik asal, prediksi {H} hari).",
          f"4. **Evaluasi jujur** model terpilih di periode uji terpisah ({len(test_origins)} titik asal) — periode ini tidak dipakai saat memilih model.",
@@ -337,10 +371,15 @@ def main(csv_path):
           f"Pemilihan model memberi hukuman pada kandidat LR+RF yang akurasi latihnya > {OVERFIT_TOL:.0f} poin di atas akurasi validasi.", "",
           "| Produk | Model terpilih: validasi → uji | Komponen LR+RF (leaf) | LR+RF: akurasi latih → uji | Selisih | Status |",
           "|---|---|---|---|---|---|"]
-    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, gap, ftr, fte, leaf) in report:
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, gap, ftr, fte, leaf, *_g) in report:
         d = ftr - fte
         st = "✅ tidak overfitting" if d <= OVERFIT_TOL else ("⚠️ sedikit" if d <= 10 else "❌ overfitting")
         L.append(f"| {p} | {pct(vs[best]['accuracy'])} → {pct(tsel['accuracy'])} | {leaf} | {pct(ftr)} → {pct(fte)} | {d:+.1f} poin | {st} |")
+    L += ["", "## Perkiraan grosir", "",
+          "Cara perkiraan cadangan grosir dipilih per produk di periode validasi, lalu diuji di periode uji.", "",
+          "| Produk | Cara terpilih | Total 7 hari (cara baru) | Total 7 hari (cara lama: rata-rata 12 minggu) |", "|---|---|---|---|"]
+    for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, gap, ftr, fte, leaf, gb, tto) in report:
+        L.append(f"| {p} | {gb} | {pct(ttot['acc_7d'])} | {pct(tto['acc_7d'])} |")
     L += ["", "## Detail per produk", ""]
     for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, *_r) in report:
         top = sorted(vs, key=lambda m: -(vs[m]["accuracy"] + vs[m]["acc_7d"]) / 2)[:5]
