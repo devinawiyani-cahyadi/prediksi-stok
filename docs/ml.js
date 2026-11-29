@@ -272,7 +272,14 @@ const ML = (() => {
     const fcStart = p.forecast ? toDay(p.forecast.start) : null;
     const grosir = p.grosir ? p.grosir.daily_rate : 0;
     const predictRetail = day => {
-      if (fcStart !== null && day >= fcStart && day < fcStart + p.forecast.values.length) return p.forecast.values[day - fcStart];
+      const fv = p.forecast ? p.forecast.values : null;
+      if (fcStart !== null && day >= fcStart && day < fcStart + fv.length) return fv[day - fcStart];
+      // Di luar 60 hari: kalau model terpilih tidak memakai LR+RF, ulangi pola minggu terakhir
+      // dari prediksi model terpilih (tidak ada parameter yang dilatih -> tidak bisa overfitting).
+      if (fcStart !== null && day >= fcStart && p.uses_lrrf === false) {
+        const L = fv.length;
+        return fv[L - 7 + ((day - fcStart - L) % 7 + 7) % 7];
+      }
       return lrrf(day);
     };
     return {

@@ -1,8 +1,8 @@
 """
 Training model StokPintar (versi maksimal) dengan DATA PENJUALAN ASLI.
 
-Dataset : Online Retail — UCI Machine Learning Repository (Chen, 2015), lisensi CC BY 4.0
-          https://archive.ics.uci.edu/dataset/352/online+retail
+Dataset : Online Retail II — UCI Machine Learning Repository (Chen, 2019), lisensi CC BY 4.0
+          https://archive.ics.uci.edu/dataset/502/online+retail+ii  (Des 2009 – Des 2011, 2 tahun)
 
 Strategi:
   1. Permintaan dipisah menjadi ECERAN (baris pesanan <= 48 unit) dan GROSIR (> 48 unit).
@@ -43,7 +43,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 GBP_TO_IDR = 20000       # asumsi kurs untuk menampilkan harga dalam Rupiah
 RETAIL_MAX = 48          # baris pesanan <= 48 unit = eceran
 GROSIR_WINDOW = 84       # dipakai untuk variasi grosir (safety stock) & pembanding cara lama
-VAL_START_FRAC = 0.4     # periode validasi dimulai di 40% data (lebih panjang = pemilihan model lebih stabil)
+VAL_START_FRAC = 0.5     # periode validasi dimulai setelah ±1 tahun data (2 tahun total)
+TEST_DAYS = 74           # periode uji: 74 hari terakhir (sama dengan versi sebelumnya, supaya adil dibandingkan)
 
 
 def _wk_median(a, weeks):
@@ -220,7 +221,7 @@ def main(csv_path):
                       "retail_share": float(ret.sum() / tot.sum() * 100)}
 
     n = len(retail[names[0]])
-    test_start = n - max(7, int(n * 0.2))
+    test_start = n - TEST_DAYS
     val_start = int(n * VAL_START_FRAC)
     val_origins = list(range(val_start - 1, test_start - H, STEP))
     test_origins = list(range(test_start - 1, n - H, STEP))
@@ -238,7 +239,9 @@ def main(csv_path):
         # ---- pilih model: rata-rata akurasi harian & 7 hari pada periode validasi
         vs = {m: score(val[p]["actual"], preds) for m, preds in val[p]["cands"].items()}
         # cek overfitting tiap varian LR+RF: akurasi di data latih vs di validasi
-        train_part = retail[p].iloc[:val_start]
+        ref = retail[names[0]].index          # sumbu tanggal acuan (produk dengan data terpanjang)
+        val_cut, test_cut = ref[val_start], ref[test_start]
+        train_part = retail[p][retail[p].index < val_cut]
         gap = {}
         for k in LRRF_LEAVES:
             f = fit_lrrf(train_part, k)
@@ -277,7 +280,7 @@ def main(csv_path):
         lrrf = fit_lrrf(retail[p], leaf)
         sk_models[p] = lrrf
         # cek akhir overfitting komponen LR+RF: latih s/d awal periode uji, ukur di latih vs uji
-        tr_p, te_p = retail[p].iloc[:test_start], retail[p].iloc[test_start:]
+        tr_p, te_p = retail[p][retail[p].index < test_cut], retail[p][retail[p].index >= test_cut]
         f_chk = fit_lrrf(tr_p, leaf)
         acc_of = lambda s, pr: float((1 - np.abs(s.values - pr).sum() / s.sum()) * 100)  # noqa: E731
         final_train_acc, final_test_acc = acc_of(tr_p, f_chk.predict(tr_p.index)), acc_of(te_p, f_chk.predict(te_p.index))
@@ -285,7 +288,7 @@ def main(csv_path):
         g_hist = grosir[p].iloc[-GROSIR_WINDOW:]
         # data grafik evaluasi: 7 hari pertama dari setiap titik asal uji (berurutan)
         ev_dates, ev_act, ev_pred = [], [], []
-        any_s = retail[p]
+        any_s = retail[names[0]]   # titik asal backtest diindeks pada sumbu acuan
         for o, a, pr in zip(test_origins, test[p]["actual"], test[p]["cands"][best]):
             for k in range(7):
                 ev_dates.append((any_s.index[o] + pd.Timedelta(days=k + 1)).strftime("%Y-%m-%d"))
@@ -294,7 +297,7 @@ def main(csv_path):
 
         exported[p] = {
             "stock_code": info[p]["code"], "original_name": info[p]["orig"],
-            "model_name": best,
+            "model_name": best, "uses_lrrf": "LR+RF" in best,
             "t0": retail[p].index[0].strftime("%Y-%m-%d"),
             "intercept": float(lrrf.trend.intercept_), "coef": float(lrrf.trend.coef_[0]),
             "min_samples_leaf": leaf, "trees": [export_tree(e) for e in lrrf.rf.estimators_],
@@ -338,8 +341,8 @@ def main(csv_path):
     pd.DataFrame(rows, columns=["tanggal", "produk", "jumlah", "harga"]).sort_values(["tanggal", "produk"]).to_csv(
         os.path.join(BASE, "docs/data/penjualan_online_retail.csv"), index=False)
     trained_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    meta = {"dataset": "Online Retail — UCI Machine Learning Repository (CC BY 4.0)",
-            "url": "https://archive.ics.uci.edu/dataset/352/online+retail", "trained_at": trained_at,
+    meta = {"dataset": "Online Retail II — UCI Machine Learning Repository (CC BY 4.0)",
+            "url": "https://archive.ics.uci.edu/dataset/502/online+retail+ii", "trained_at": trained_at,
             "version": 2, "algorithm": "Seleksi model per produk: LR+RF, AutoETS, Chronos-Bolt & ensemble (eceran) + cadangan grosir",
             "gbp_to_idr": GBP_TO_IDR, "retail_max": RETAIL_MAX, "forecast_days": FORECAST_DAYS}
     with open(os.path.join(BASE, "docs/model/trained_model.json"), "w", encoding="utf-8") as f:
@@ -353,7 +356,7 @@ def main(csv_path):
     pct = lambda v: "-" if v is None else f"{v:.1f}%"  # noqa: E731
     L = ["# Laporan Training Model — StokPintar (versi 2, maksimal)", "",
          f"Dilatih: **{trained_at}**  ", f"Dataset: **{meta['dataset']}** — {meta['url']}  ",
-         "Data asli toko online (Inggris), 01-12-2010 s/d 09-12-2011.", "",
+         "Data asli toko online (Inggris), 01-12-2009 s/d 09-12-2011 (2 tahun, ±1 juta transaksi).", "",
          "## Strategi", "",
          f"1. **Pisahkan eceran & grosir.** Baris pesanan ≤ {RETAIL_MAX} unit = eceran (pola bisa dipelajari) → diprediksi model ML. "
          f"Pesanan > {RETAIL_MAX} unit = grosir (mendadak) → cadangan stok; cara perkiraannya dipilih per produk di periode validasi.",
@@ -369,12 +372,18 @@ def main(csv_path):
     L += ["", "Akurasi = 1 − total error absolut / total penjualan aktual. Baseline = rata-rata hari yang sama 4 minggu terakhir.", "",
           "## Cek overfitting", "",
           f"Pemilihan model memberi hukuman pada kandidat LR+RF yang akurasi latihnya > {OVERFIT_TOL:.0f} poin di atas akurasi validasi.", "",
-          "| Produk | Model terpilih: validasi → uji | Komponen LR+RF (leaf) | LR+RF: akurasi latih → uji | Selisih | Status |",
+          "| Produk | Model terpilih: validasi → uji | Komponen LR+RF (leaf) | LR+RF: akurasi latih → uji | Selisih | Status model yang dipakai |",
           "|---|---|---|---|---|---|"]
     for (p, best, vs, ts, tsel, tbase, ttot, ttotb, img, gap, ftr, fte, leaf, *_g) in report:
         d = ftr - fte
-        st = "✅ tidak overfitting" if d <= OVERFIT_TOL else ("⚠️ sedikit" if d <= 10 else "❌ overfitting")
-        L.append(f"| {p} | {pct(vs[best]['accuracy'])} → {pct(tsel['accuracy'])} | {leaf} | {pct(ftr)} → {pct(fte)} | {d:+.1f} poin | {st} |")
+        if "LR+RF" in best:
+            st = "✅ tidak overfitting" if d <= OVERFIT_TOL else ("⚠️ sedikit" if d <= 10 else "❌ overfitting")
+            lr = f"{leaf} | {pct(ftr)} → {pct(fte)} | {d:+.1f} poin"
+        else:
+            drop = vs[best]["accuracy"] - tsel["accuracy"]
+            st = ("✅ tidak overfitting" if drop <= OVERFIT_TOL else "⚠️ perlu dicek") + " (model terpilih tidak memakai LR+RF)"
+            lr = "tidak dipakai | – | –"
+        L.append(f"| {p} | {pct(vs[best]['accuracy'])} → {pct(tsel['accuracy'])} | {lr} | {st} |")
     L += ["", "## Perkiraan grosir", "",
           "Cara perkiraan cadangan grosir dipilih per produk di periode validasi, lalu diuji di periode uji.", "",
           "| Produk | Cara terpilih | Total 7 hari (cara baru) | Total 7 hari (cara lama: rata-rata 12 minggu) |", "|---|---|---|---|"]

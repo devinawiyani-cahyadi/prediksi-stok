@@ -65,7 +65,7 @@
       DB.stock[p] = { current_stock: Math.round(avg * 8), min_stock: Math.round(avg * 3), lead_time: 3, updated_at: nowStr() };
     }
     DB.alerts = [];
-    DB.dataset = 'uci2';
+    DB.dataset = 'uci3';
     modelCache.clear();
     save();
     return true;
@@ -460,7 +460,7 @@
     const br = $('#btnReal');
     if (br) br.onclick = () => {
       if (!confirm('Semua data akan diganti dengan data penjualan asli (UCI Online Retail). Lanjutkan?')) return;
-      if (seedReal()) { checkAlerts(); flash('Data asli dimuat: 4 produk, Des 2010 – Des 2011. Model terlatih siap dipakai.'); }
+      if (seedReal()) { checkAlerts(); flash('Data asli dimuat: 4 produk, Des 2009 – Des 2011 (2 tahun). Model terlatih siap dipakai.'); }
       else flash('Data asli gagal dimuat. Periksa koneksi internet.', 'danger');
       route();
     };
@@ -826,7 +826,7 @@
   refreshNotifBtn();
   loadAssets().then(() => {
     // Pengunjung baru / data bawaan yang belum diubah -> pakai data asli + model terlatih.
-    if (DB.dataset !== 'uci2' && isUntouchedDefault()) { if (!seedReal() && !DB.sales.length) seedSample(); }
+    if (DB.dataset !== 'uci3' && isUntouchedDefault()) { if (!seedReal() && !DB.sales.length) seedSample(); }
     route();
     setTimeout(() => { checkAlerts(); if (location.hash.startsWith('#alerts') || !location.hash || location.hash === '#dashboard') route(); }, 50);
   });

@@ -5,8 +5,8 @@ Versi online (folder `docs/`) berjalan penuh di browser: model ML ditulis ulang 
 data tersimpan di browser masing-masing pengunjung. Versi Python/Flask ada di `app.py` + `model.py`.
 
 ## 🧠 Model terlatih dengan data penjualan asli
-Model dilatih dengan dataset **Online Retail** (UCI Machine Learning Repository, CC BY 4.0 —
-https://archive.ics.uci.edu/dataset/352/online+retail): 541.909 transaksi asli toko online di Inggris, Des 2010 – Des 2011.
+Model dilatih dengan dataset **Online Retail II** (UCI Machine Learning Repository, CC BY 4.0 —
+https://archive.ics.uci.edu/dataset/502/online+retail+ii): ±1 juta transaksi asli toko online di Inggris, Des 2009 – Des 2011 (2 tahun).
 - Strategi v2: permintaan **eceran** diprediksi model terbaik yang dipilih otomatis (LR+RF, AutoETS, Chronos-Bolt Amazon, dan ensemble-nya); **grosir** mendadak dihitung sebagai cadangan stok.
 - Skrip training: `train.py` → model disimpan di `docs/model/trained_model.json` (dipakai website) dan `models/trained_model.pkl`.
 - Laporan lengkap + grafik: [`laporan/training_report.md`](laporan/training_report.md).
