@@ -603,7 +603,7 @@
             <tr><td>Total prediksi permintaan ${coverage} hari</td><td class="text-end text-nowrap">${num(r.demand, 1)} unit</td></tr>
             ${mdl.pretrained && model.grosirRate ? `
             <tr class="small text-muted"><td class="ps-3">• Eceran (prediksi model ML)</td><td class="text-end text-nowrap">${num(r.demand - model.grosirRate * coverage, 1)} unit</td></tr>
-            <tr class="small text-muted"><td class="ps-3">• Grosir (cadangan: rata-rata 12 minggu terakhir)</td><td class="text-end text-nowrap">${num(model.grosirRate * coverage, 1)} unit</td></tr>` : ''}
+            <tr class="small text-muted"><td class="ps-3">• Grosir (cadangan: ${esc((mdl.info.grosir && mdl.info.grosir.method) || 'rata-rata 12 minggu').toLowerCase()})</td><td class="text-end text-nowrap">${num(model.grosirRate * coverage, 1)} unit</td></tr>` : ''}
             <tr><td>Safety stock (layanan ${service})</td><td class="text-end text-nowrap">+ ${num(r.safety, 1)} unit</td></tr>
             <tr class="table-light"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold text-nowrap">${num(r.recommendedLevel)} unit</td></tr>
             ${stockRows}</table></div></div></div>
