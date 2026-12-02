@@ -12,6 +12,20 @@ https://archive.ics.uci.edu/dataset/502/online+retail+ii): ±1 juta transaksi as
 - Laporan lengkap + grafik: [`laporan/training_report.md`](laporan/training_report.md).
 - Website otomatis memakai model terlatih ini untuk data asli; untuk data yang diinput sendiri, model dilatih ulang langsung di browser.
 
+## 📊 Perbandingan dengan jurnal regresi linear (dataset sama)
+Pembanding: Mutho'illah & Nuryana (2026), MURAKOM 2(3) — regresi linear untuk prediksi stok, dataset
+[Retail Store Inventory Forecasting (Kaggle)](https://www.kaggle.com/datasets/anirudhchauhan/retail-store-inventory-forecasting-dataset),
+produk P0009 @ toko S001. Model StokPintar: **model fisik stok** (`model_stok.py`).
+
+| Split jurnal (147 data uji sama) | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
+|---|---|---|---|---|
+| Jurnal (Regresi Linear) | 34,67% | 74,77 | 8.608,83 | 0,382 |
+| **StokPintar** | **34,46%** | **73,23** | **8.282,61** | **0,405** |
+
+Juga lebih baik di split waktu, rata-rata 30 split acak, dan 99 kombinasi produk×toko lain.
+Detail: [`laporan/perbandingan_jurnal.md`](laporan/perbandingan_jurnal.md). Jalankan ulang: simpan CSV Kaggle
+sebagai `data/retail_store_inventory.csv`, lalu `python benchmark_jurnal.py`.
+
 Aplikasi web untuk:
 1. **Input data penjualan sebelumnya** — manual atau upload CSV (+ data contoh 1 tahun).
 2. **Prediksi tanggal tertentu → rekomendasi stok** — pilih produk & tanggal, model ML memprediksi penjualan lalu menghitung berapa unit yang harus distok/dipesan.

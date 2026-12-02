@@ -36,12 +36,15 @@
   // ------------------------------------------- data asli + model terlatih (dari train.py)
   let TRAINED = null;      // isi docs/model/trained_model.json
   let REAL_ROWS = null;    // isi docs/data/penjualan_online_retail.csv
+  let JURNAL = null;       // isi docs/data/perbandingan_jurnal.json (dari benchmark_jurnal.py)
   async function loadAssets() {
-    const [m, d] = await Promise.all([
+    const [m, d, j] = await Promise.all([
       fetch('model/trained_model.json').then(r => r.ok ? r.json() : null).catch(() => null),
       fetch('data/penjualan_online_retail.csv').then(r => r.ok ? r.text() : null).catch(() => null),
+      fetch('data/perbandingan_jurnal.json').then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
     TRAINED = m;
+    JURNAL = j;
     if (d) {
       REAL_ROWS = d.trim().split(/\r?\n/).slice(1).map(l => {
         const [date, product, quantity, price] = l.split(',');
@@ -163,9 +166,11 @@
   function showToast(a) {
     const el = document.createElement('div');
     el.className = 'toast border-' + a.level;
+    el.setAttribute('role', a.level === 'danger' ? 'alert' : 'status');
+    el.setAttribute('aria-atomic', 'true');
     el.innerHTML = `<div class="toast-header"><i class="bi bi-bell-fill text-${a.level} me-2"></i>
       <strong class="me-auto"></strong><small>${esc(a.created_at)}</small>
-      <button type="button" class="btn-close" data-bs-dismiss="toast"></button></div><div class="toast-body"></div>`;
+      <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Tutup"></button></div><div class="toast-body"></div>`;
     el.querySelector('strong').textContent = a.title;
     el.querySelector('.toast-body').textContent = a.message;
     $('#toastBox').appendChild(el);
@@ -176,6 +181,7 @@
     const b = $('#alertBadge');
     b.textContent = n;
     b.classList.toggle('d-none', n === 0);
+    $('#alertLink').setAttribute('aria-label', n ? `Alert, ${n} belum dibaca` : 'Alert');
   }
   function notifyAlerts() {
     updateBadge();
@@ -200,6 +206,20 @@
 
   // ------------------------------------------------------------------ grafik
   const isMobile = window.matchMedia('(max-width: 575.98px)').matches;
+  const isDark = () => document.documentElement.getAttribute('data-bs-theme') === 'dark';
+  function applyChartTheme() {
+    Chart.defaults.color = isDark() ? '#cbd5e1' : '#475569';
+    Chart.defaults.borderColor = isDark() ? 'rgba(148,163,184,.18)' : 'rgba(0,0,0,.08)';
+    const i = $('#btnTheme i');
+    if (i) i.className = 'bi ' + (isDark() ? 'bi-sun' : 'bi-moon-stars');
+  }
+  applyChartTheme();
+  $('#btnTheme').addEventListener('click', () => {
+    const t = isDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-bs-theme', t);
+    try { localStorage.setItem('stokpintar_theme', t); } catch (e) { }
+    applyChartTheme(); announce(t === 'dark' ? 'Tema gelap aktif' : 'Tema terang aktif'); route(true);
+  });
   Chart.defaults.font.size = isMobile ? 10 : 12;
   Chart.defaults.plugins.legend.labels.boxWidth = isMobile ? 10 : 30;
   function xTicks(desktop) {
@@ -216,16 +236,24 @@
 
   // ------------------------------------------------------------ halaman/router
   let flashMsg = null;
-  function flash(msg, cat = 'success') { flashMsg = { msg, cat }; }
+  function announce(msg) { const s = $('#srStatus'); s.textContent = ''; setTimeout(() => { s.textContent = msg; }, 60); }
+  function flash(msg, cat = 'success', undo = null) { flashMsg = { msg, cat, undo }; }
   function render(html) {
-    let f = '';
+    let f = '', undo = null;
     if (flashMsg) {
-      f = `<div class="alert alert-${flashMsg.cat} alert-dismissible fade show">${esc(flashMsg.msg)}
-           <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>`;
+      const icon = { success: 'check-circle', danger: 'exclamation-octagon', warning: 'exclamation-triangle', info: 'info-circle' }[flashMsg.cat] || 'info-circle';
+      f = `<div class="alert alert-${flashMsg.cat} alert-dismissible fade show d-flex flex-wrap align-items-center gap-2">
+           <i class="bi bi-${icon}" aria-hidden="true"></i><span>${esc(flashMsg.msg)}</span>
+           ${flashMsg.undo ? '<button type="button" class="btn btn-sm btn-outline-dark ms-sm-2" id="btnUndo"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Urungkan</button>' : ''}
+           <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup pesan"></button></div>`;
+      announce(flashMsg.msg);
+      undo = flashMsg.undo;
       flashMsg = null;
     }
     $('#app').innerHTML = f + html;
+    if (undo) $('#btnUndo').onclick = () => { undo(); route(); };
   }
+  const hint = t => `<div class="form-text">${t}</div>`;
   const stat = (label, value, icon, sub = '') => `
     <div class="col-6 col-lg-3"><div class="card stat p-3 h-100 d-flex flex-row justify-content-between">
       <div><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="small text-muted">${sub}</div>` : ''}</div>
@@ -237,7 +265,7 @@
   function pageDashboard() {
     const sales = DB.sales;
     let html = `<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-1">
-      <h4 class="mb-0 page-title">Dashboard</h4>`;
+      <h1 class="h4 mb-0 page-title" tabindex="-1">Dashboard</h1>`;
     if (!sales.length) {
       render(html + `</div><div class="card p-4 text-center">
         <i class="bi bi-database-add display-5 text-primary"></i><h5 class="mt-2">Belum ada data penjualan</h5>
@@ -275,7 +303,10 @@
         <div class="fw-semibold small">${esc(a.title)}</div><div class="small text-muted">${esc(a.message)}</div></div>`).join('')
       || '<p class="text-muted small mb-0">Belum ada alert.</p>';
 
-    render(html + `<span class="text-muted small">Data terakhir: ${tgl(lastD)}</span></div>
+    const dsLabel = { uci3: ['info', 'Data asli (UCI Online Retail)'], simulasi: ['secondary', 'Data simulasi'] }[DB.dataset] || ['success', 'Data milik Anda'];
+    const own = DB.sales.some(s => s.src === 'csv' || s.src === 'manual');
+    const ds = own ? ['success', 'Data milik Anda'] : dsLabel;
+    render(html + `<span class="text-muted small"><span class="badge text-bg-${ds[0]} me-1">${ds[1]}</span> Data terakhir: ${tgl(lastD)}</span></div>
       <div class="row g-3 mb-4">
         ${stat('Jumlah Produk', num(products().length), 'bi-tags')}
         ${stat('Total Transaksi', num(sales.length), 'bi-receipt')}
@@ -288,6 +319,7 @@
         <div class="col-lg-4"><div class="card h-100"><div class="card-header d-flex justify-content-between">Alert Terbaru <a href="#alerts" class="small">Lihat semua</a></div>
           <div class="card-body">${alerts}</div></div></div>
       </div>
+      ${jurnalCard()}
       <div class="card mt-4"><div class="card-header">Status Stok per Produk</div>
         <div class="card-body table-responsive"><table class="table table-sm table-nowrap mb-0">
           <thead><tr><th>Produk</th><th class="text-end">Stok</th><th class="text-end d-none d-sm-table-cell">Terjual/Hari</th>
@@ -304,6 +336,22 @@
       options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { display: false } }, scales: { x: { ticks: xTicks(10) } } },
     });
+  }
+
+  function jurnalCard() {
+    if (!JURNAL || !JURNAL.split_jurnal) return '';
+    const r = JURNAL.split_jurnal, ks = Object.keys(r), J = r[ks[0]], S = r[ks[1]];
+    const fm = (k, v) => k === 'MAPE' ? num(v, 2) + '%' : k === 'R2' ? num(v, 3) : num(v, 2);
+    const info = { MAPE: 'MAPE (error %) ↓', MAD: 'MAD (error unit) ↓', MSE: 'MSE ↓', R2: 'R² ↑' };
+    const cells = ['MAPE', 'MAD', 'MSE', 'R2'].map(k => `<div class="col-6 col-md-3"><div class="metric h-100">
+        <div class="nm">${info[k]}</div><div class="us">${fm(k, S[k])}</div><div class="them" aria-label="jurnal ${fm(k, J[k])}">jurnal ${fm(k, J[k])}</div></div></div>`).join('');
+    const w = JURNAL['30_split_menang'];
+    return `<div class="card mt-4 jurnal-card"><div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-trophy text-warning" aria-hidden="true"></i> Model StokPintar vs Jurnal Regresi Linear</span>
+        <a class="small" href="laporan/#jurnal">Lihat laporan lengkap <i class="bi bi-arrow-right" aria-hidden="true"></i></a></div>
+      <div class="card-body"><p class="small text-muted mb-2">Dataset sama dengan jurnal (Retail Store Inventory, Kaggle — produk P0009, 147 data uji yang sama).
+        Keempat metrik lebih baik; juga unggul di ${w.MSE}/30 uji acak lain.</p>
+        <div class="row g-2 text-center">${cells}</div></div></div>`;
   }
 
   // ------------------------------------------------------------------- input
@@ -347,19 +395,19 @@
       return `<tr><td>${r.date}</td><td>${esc(r.product)}</td><td class="text-end">${num(r.quantity)}</td>
       <td class="text-end d-none d-sm-table-cell">${num(r.price)}</td><td class="text-end d-none d-sm-table-cell">${num(r.quantity * r.price)}</td>
       <td><span class="badge text-bg-${b[0]}">${b[1]}</span></td>
-      <td class="text-end"><button class="btn btn-sm btn-link text-danger p-0" data-del="${r.id}" title="Hapus"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')
+      <td class="text-end"><button class="btn btn-sm btn-link text-danger btn-icon" data-del="${r.id}" title="Hapus baris ini" aria-label="Hapus penjualan ${esc(r.product)} tanggal ${r.date}"><i class="bi bi-trash" aria-hidden="true"></i></button></td></tr>`; }).join('')
       || '<tr><td colspan="7" class="text-center text-muted">Tidak ada data untuk filter ini.</td></tr>';
     const impOpts = (DB.imports || []).slice().reverse().map(im =>
       `<option value="imp:${im.id}" ${fl.src === 'imp:' + im.id ? 'selected' : ''}>CSV: ${esc(im.file)} (${esc(im.time)})</option>`).join('');
     const srcOpts = [['', 'Semua sumber'], ['csv', 'Semua dari CSV'], ['manual', 'Input manual'], ['asli', 'Data asli (UCI)'], ['contoh', 'Data simulasi']]
       .map(([v, l]) => `<option value="${v}" ${fl.src === v ? 'selected' : ''}>${l}</option>`).join('') + impOpts;
 
-    render(`<h4 class="mb-3 page-title">Input Data Penjualan Sebelumnya</h4>${datalist()}
+    render(`<h1 class="h4 mb-3 page-title" tabindex="-1">Input Data Penjualan Sebelumnya</h1>${datalist()}
       <div class="row g-3">
         <div class="col-lg-6"><div class="card h-100"><div class="card-header"><i class="bi bi-pencil"></i> Input Manual</div><div class="card-body">
           <form id="fSale"><div class="row g-2">
             <div class="col-sm-6"><label class="form-label">Tanggal</label><input type="date" name="date" class="form-control" value="${today}" required></div>
-            <div class="col-sm-6"><label class="form-label">Produk</label><input name="product" class="form-control" list="productList" placeholder="mis. Beras 5kg" required></div>
+            <div class="col-sm-6"><label class="form-label">Produk</label><input name="product" class="form-control" list="productList" placeholder="mis. Beras 5kg" required>${hint('Ketik nama baru atau pilih produk yang sudah ada.')}</div>
             <div class="col-sm-6"><label class="form-label">Jumlah Terjual (unit)</label><input type="number" name="quantity" class="form-control" min="0" step="any" required></div>
             <div class="col-sm-6"><label class="form-label">Harga Satuan (Rp)</label><input type="number" name="price" class="form-control" min="0" step="any" placeholder="opsional"></div>
           </div>
@@ -367,11 +415,12 @@
             <label class="form-check-label small" for="reduce">Kurangi stok produk ini secara otomatis</label></div>
           <button class="btn btn-primary mt-3"><i class="bi bi-save"></i> Simpan</button></form></div></div></div>
         <div class="col-lg-6"><div class="card h-100"><div class="card-header"><i class="bi bi-file-earmark-spreadsheet"></i> Upload CSV</div><div class="card-body">
-          <form id="fCsv"><input type="file" name="file" accept=".csv,.txt" class="form-control mb-2" required>
-            <input name="default_product" class="form-control mb-2" placeholder="Nama produk (jika CSV tidak punya kolom produk)">
+          <form id="fCsv"><label class="form-label" for="csvFile">File CSV</label><input type="file" id="csvFile" name="file" accept=".csv,.txt" class="form-control mb-2" required>
+            <label class="form-label small" for="csvProd">Nama produk <span class="text-muted">(opsional)</span></label>
+            <input id="csvProd" name="default_product" class="form-control mb-2" placeholder="Dipakai jika CSV tidak punya kolom produk">
             <button class="btn btn-primary"><i class="bi bi-upload"></i> Import</button></form>
           <p class="small text-muted mt-3 mb-1">Format kolom (pemisah <code>,</code> atau <code>;</code>):</p>
-          <pre class="small bg-light p-2 rounded mb-2">tanggal,produk,jumlah,harga
+          <pre class="small bg-body-tertiary p-2 rounded mb-2">tanggal,produk,jumlah,harga
 2026-01-01,Beras 5kg,42,68000
 2026-01-02,Beras 5kg,38,68000</pre>
           <a class="small" href="contoh_format.csv" download><i class="bi bi-download"></i> Unduh contoh CSV</a><hr>
@@ -385,9 +434,10 @@
           <div class="col-md-4"><label class="form-label small">Produk</label><input name="product" class="form-control" list="productList" required></div>
           <div class="col-md-2"><label class="form-label small">Stok saat ini</label><input type="number" name="current_stock" class="form-control" min="0" step="any" required></div>
           <div class="col-md-2"><label class="form-label small">Stok minimum</label><input type="number" name="min_stock" class="form-control" min="0" step="any" value="0"></div>
-          <div class="col-md-2"><label class="form-label small">Lead time (hari)</label><input type="number" name="lead_time" class="form-control" min="0" value="3"></div>
+          <div class="col-md-2"><label class="form-label small">Lead time (hari)</label><input type="number" name="lead_time" class="form-control" min="0" value="3" aria-describedby="ltHelp"></div>
           <div class="col-md-2"><button class="btn btn-success w-100"><i class="bi bi-check2"></i> Simpan</button></div>
         </form>
+        <p class="form-text mt-0 mb-3" id="ltHelp"><b>Stok minimum</b>: batas bawah sebelum muncul alert. <b>Lead time</b>: berapa hari barang baru datang setelah dipesan.</p>
         ${stocks ? `<div class="table-responsive"><table class="table table-sm table-nowrap mb-0"><thead><tr><th>Produk</th><th class="text-end">Stok</th>
           <th class="text-end">Minimum</th><th class="text-end">Lead time</th><th class="d-none d-sm-table-cell">Diperbarui</th></tr></thead>
           <tbody>${stocks}</tbody></table></div>` : ''}
@@ -396,12 +446,12 @@
         <span><i class="bi bi-table"></i> Data Penjualan</span>
         ${DB.sales.length ? '<button class="btn btn-sm btn-outline-danger" id="btnClear">Hapus Semua</button>' : ''}</div>
         <div class="card-body pb-0"><div class="row g-2">
-          <div class="col-sm-6"><select id="flSrc" class="form-select form-select-sm">${srcOpts}</select></div>
-          <div class="col-sm-6"><select id="flProd" class="form-select form-select-sm"><option value="">Semua produk</option>${options(products(), fl.product)}</select></div>
+          <div class="col-sm-6"><select id="flSrc" class="form-select form-select-sm" aria-label="Filter sumber data">${srcOpts}</select></div>
+          <div class="col-sm-6"><select id="flProd" class="form-select form-select-sm" aria-label="Filter produk"><option value="">Semua produk</option>${options(products(), fl.product)}</select></div>
         </div>
         <div class="small text-muted mt-2">Ditemukan <b>${num(filtered.length)}</b> dari ${num(DB.sales.length)} baris${filtered.length > 100 ? ' (tampil 100 tanggal terbaru)' : ''}.</div></div>
         <div class="card-body scroll-table"><table class="table table-sm table-hover table-nowrap mb-0">
-          <thead class="sticky-top bg-white"><tr><th>Tanggal</th><th>Produk</th><th class="text-end">Jumlah</th>
+          <thead class="sticky-top"><tr><th>Tanggal</th><th>Produk</th><th class="text-end">Jumlah</th>
           <th class="text-end d-none d-sm-table-cell">Harga</th><th class="text-end d-none d-sm-table-cell">Total</th><th>Sumber</th><th></th></tr></thead>
           <tbody>${rows}</tbody></table></div></div>`);
 
@@ -467,10 +517,18 @@
     const clr = $('#btnClear');
     if (clr) clr.onclick = () => {
       if (!confirm('Hapus SEMUA data penjualan?')) return;
-      DB.sales = []; DB.imports = []; inputFilter = { product: '', src: '' }; modelCache.clear(); save(); flash('Semua data penjualan dihapus.', 'info'); route();
+      const backup = { sales: DB.sales, imports: DB.imports };
+      DB.sales = []; DB.imports = []; inputFilter = { product: '', src: '' }; modelCache.clear(); save();
+      flash('Semua data penjualan dihapus.', 'info', () => { DB.sales = backup.sales; DB.imports = backup.imports; modelCache.clear(); save(); flash('Data penjualan dikembalikan.'); });
+      route();
     };
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-      DB.sales = DB.sales.filter(s => s.id !== Number(b.dataset.del)); save(); flash('Data penjualan dihapus.', 'info'); route();
+      const i = DB.sales.findIndex(s => s.id === Number(b.dataset.del));
+      if (i < 0) return;
+      const [gone] = DB.sales.splice(i, 1); modelCache.clear(); save();
+      flash(`Penjualan ${gone.product} (${gone.date}, ${num(gone.quantity)} unit) dihapus.`, 'info',
+        () => { DB.sales.splice(Math.min(i, DB.sales.length), 0, gone); modelCache.clear(); save(); flash('Penghapusan dibatalkan, data dikembalikan.'); });
+      route();
     });
   }
 
@@ -528,16 +586,16 @@
     if (predForm.stock === '' && DB.stock[predForm.product]) predForm.stock = DB.stock[predForm.product].current_stock;
     const svc = [['1.28', '90%'], ['1.65', '95%'], ['2.33', '99%']];
 
-    render(`<h4 class="mb-3 page-title">Prediksi Penjualan &amp; Rekomendasi Stok</h4>
+    render(`<h1 class="h4 mb-3 page-title" tabindex="-1">Prediksi Penjualan &amp; Rekomendasi Stok</h1>
       <div class="card mb-4"><div class="card-body">
-        <form id="fPred" class="row g-2 align-items-end">
-          <div class="col-md-3"><label class="form-label small">Produk</label><select name="product" class="form-select" required>${options(prods, predForm.product)}</select></div>
-          <div class="col-md-2"><label class="form-label small">Tanggal yang diprediksi</label><input type="date" name="tdate" class="form-control" value="${predForm.target}" required></div>
-          <div class="col-md-2"><label class="form-label small">Stok untuk berapa hari</label><input type="number" name="coverage" class="form-control" min="1" max="90" value="${predForm.coverage}"></div>
-          <div class="col-md-2"><label class="form-label small">Stok saat ini</label><input type="number" name="stock" class="form-control" min="0" step="any" value="${predForm.stock}" placeholder="opsional"></div>
+        <form id="fPred" class="row g-2">
+          <div class="col-md-3 align-self-start"><label class="form-label small">Produk</label><select name="product" class="form-select" required>${options(prods, predForm.product)}</select></div>
+          <div class="col-md-2 align-self-start"><label class="form-label small">Tanggal yang diprediksi</label><input type="date" name="tdate" class="form-control" value="${predForm.target}" required></div>
+          <div class="col-md-2"><label class="form-label small">Stok untuk berapa hari</label><input type="number" name="coverage" class="form-control" min="1" max="90" value="${predForm.coverage}">${hint('1–90 hari')}</div>
+          <div class="col-md-2"><label class="form-label small">Stok saat ini</label><input type="number" name="stock" class="form-control" min="0" step="any" value="${predForm.stock}" placeholder="opsional">${hint('Agar jumlah pesan dikurangi sisa stok')}</div>
           <div class="col-md-2"><label class="form-label small">Tingkat layanan</label><select name="service" class="form-select">
-            ${svc.map(([z, l]) => `<option value="${z}" ${predForm.service === z ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div class="col-md-1"><button class="btn btn-primary w-100" ${prods.length ? '' : 'disabled'}><i class="bi bi-magic"></i><span class="d-md-none"> Prediksi Sekarang</span></button></div>
+            ${svc.map(([z, l]) => `<option value="${z}" ${predForm.service === z ? 'selected' : ''}>${l}</option>`).join('')}</select>${hint('Peluang stok tidak habis')}</div>
+          <div class="col-md-1 align-self-start pred-btn"><label class="form-label small d-none d-md-block">&nbsp;</label><button class="btn btn-primary w-100" ${prods.length ? '' : 'disabled'} aria-label="Prediksi sekarang" title="Prediksi sekarang"><i class="bi bi-magic" aria-hidden="true"></i><span class="d-md-none"> Prediksi Sekarang</span></button></div>
         </form>
         ${prods.length ? '' : '<p class="text-muted small mt-2 mb-0">Belum ada data. <a href="#input">Input data dulu</a>.</p>'}
       </div></div><div id="predResult"></div>`);
@@ -548,7 +606,7 @@
       e.preventDefault();
       predForm = { product: form.product.value, target: form.tdate.value, coverage: form.coverage.value || 7,
         service: form.service.value, stock: form.stock.value };
-      $('#predResult').innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary"></div><p class="small text-muted mt-2">Melatih model Machine Learning…</p></div>';
+      $('#predResult').innerHTML = '<div class="text-center py-4" role="status"><div class="spinner-border text-primary" aria-hidden="true"></div><p class="small text-muted mt-2">Melatih model Machine Learning…</p></div>';
       setTimeout(runPrediction, 30);
     };
     if (params.get('run') === '1' && prods.length) form.requestSubmit();
@@ -590,6 +648,7 @@
       : '<tr><td colspan="2" class="small text-muted">Isi "Stok saat ini" agar rekomendasi dikurangi stok yang masih ada.</td></tr>';
     const metric = (l, v) => `<div class="col-6 col-sm-3"><div class="small text-muted">${l}</div><div class="fw-bold fs-5">${v}</div></div>`;
 
+    announce(`Rekomendasi: pesan ${num(r.orderQty)} unit ${f.product}.`);
     box.innerHTML = `
       <div class="row g-3 mb-4">
         <div class="col-lg-4"><div class="card h-100 p-3 border border-primary">
@@ -604,8 +663,8 @@
             ${mdl.pretrained && model.grosirRate ? `
             <tr class="small text-muted"><td class="ps-3">• Eceran (prediksi model ML)</td><td class="text-end text-nowrap">${num(r.demand - model.grosirRate * coverage, 1)} unit</td></tr>
             <tr class="small text-muted"><td class="ps-3">• Grosir (cadangan: ${esc((mdl.info.grosir && mdl.info.grosir.method) || 'rata-rata 12 minggu').toLowerCase()})</td><td class="text-end text-nowrap">${num(model.grosirRate * coverage, 1)} unit</td></tr>` : ''}
-            <tr><td>Safety stock (layanan ${service})</td><td class="text-end text-nowrap">+ ${num(r.safety, 1)} unit</td></tr>
-            <tr class="table-light"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold text-nowrap">${num(r.recommendedLevel)} unit</td></tr>
+            <tr><td>Safety stock (layanan ${service}) <i class="bi bi-question-circle text-muted" aria-hidden="true" title="Cadangan untuk menutup kesalahan prediksi"></i><span class="visually-hidden">: cadangan untuk menutup kesalahan prediksi</span></td><td class="text-end text-nowrap">+ ${num(r.safety, 1)} unit</td></tr>
+            <tr class="table-active"><td><b>Level stok yang disarankan</b></td><td class="text-end fw-bold text-nowrap">${num(r.recommendedLevel)} unit</td></tr>
             ${stockRows}</table></div></div></div>
       </div>
       <div class="card mb-4"><div class="card-header">Histori &amp; Hasil Prediksi — ${esc(f.product)}</div>
@@ -685,7 +744,7 @@
     if (f.start) sales = sales.filter(s => s.date >= f.start);
     if (f.end) sales = sales.filter(s => s.date <= f.end);
     const periods = ['harian', 'mingguan', 'bulanan'];
-    let html = `<h4 class="mb-3 page-title">Riwayat Tren Penjualan</h4>
+    let html = `<h1 class="h4 mb-3 page-title" tabindex="-1">Riwayat Tren Penjualan</h1>
       <div class="card mb-4"><div class="card-body"><form id="fTren" class="row g-2 align-items-end">
         <div class="col-md-3"><label class="form-label small">Produk</label><select name="product" class="form-select">
           <option value="">Semua produk</option>${options(prods, f.product)}</select></div>
@@ -757,7 +816,7 @@
           <tbody>${rankRows}</tbody></table></div></div></div>
       </div>
       <div class="card mt-4"><div class="card-header">Tabel Riwayat (${f.period})</div><div class="card-body scroll-table">
-        <table class="table table-sm table-hover table-nowrap mb-0"><thead class="sticky-top bg-white"><tr><th>Periode</th>
+        <table class="table table-sm table-hover table-nowrap mb-0"><thead class="sticky-top"><tr><th>Periode</th>
         <th class="text-end">Terjual</th><th class="text-end">Rata-rata bergerak (${maWin})</th></tr></thead><tbody>${histRows}</tbody></table></div></div>`);
     bind();
 
@@ -789,11 +848,11 @@
         </div></div>`).join('') || '<div class="card p-4 text-center text-muted">Belum ada alert.</div>';
 
     render(`<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <h4 class="mb-0 page-title">Alert &amp; Notifikasi</h4>
+        <h1 class="h4 mb-0 page-title" tabindex="-1">Alert &amp; Notifikasi</h1>
         <div class="d-flex gap-2 btn-row">
           <button class="btn btn-primary btn-sm" id="btnCheck"><i class="bi bi-arrow-repeat"></i> Cek Sekarang</button>
           <button class="btn btn-outline-secondary btn-sm" id="btnReadAll"><i class="bi bi-check2-all"></i> Tandai Semua Dibaca</button>
-          <button class="btn btn-outline-danger btn-sm" id="btnClearA"><i class="bi bi-trash"></i></button></div></div>
+          <button class="btn btn-outline-danger btn-sm" id="btnClearA" aria-label="Hapus semua alert" title="Hapus semua alert"><i class="bi bi-trash" aria-hidden="true"></i></button></div></div>
       <div class="alert alert-light small"><i class="bi bi-robot"></i> Sistem mengecek otomatis saat website dibuka, setiap ada data/stok baru,
         dan setiap 30 menit: (1) stok diprediksi habis dalam <i>lead time + 7 hari</i> (pakai model ML), (2) stok di bawah batas minimum,
         (3) lonjakan / penurunan penjualan yang tidak wajar. Klik <b>Aktifkan Notif</b> di atas agar muncul notifikasi browser.</div>
@@ -809,18 +868,28 @@
 
   // ------------------------------------------------------------------ router
   const routes = { dashboard: pageDashboard, input: pageInput, prediksi: pagePrediksi, tren: pageTren, alerts: pageAlerts };
-  function route() {
+  const TITLES = { dashboard: 'Dashboard', input: 'Input Data', prediksi: 'Prediksi & Stok', tren: 'Riwayat Tren', alerts: 'Alert' };
+  function route(keepFocus) {
     const [name0, q] = (location.hash.slice(1) || 'dashboard').split('?');
     const name = routes[name0] ? name0 : 'dashboard';
     charts.forEach(c => c.destroy()); charts = [];
-    document.querySelectorAll('.nav-link[data-page]').forEach(a => a.classList.toggle('active', a.dataset.page === name));
+    document.title = `${TITLES[name]} · StokPintar`;
+    document.querySelectorAll('[data-page]').forEach(a => {
+      const on = a.dataset.page === name;
+      if (a.classList.contains('nav-link')) a.classList.toggle('active', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
     const nav = document.getElementById('nav');
     if (nav.classList.contains('show')) bootstrap.Collapse.getOrCreateInstance(nav).hide();
     try { routes[name](new URLSearchParams(q || '')); }
     catch (e) { console.error(e); $('#app').innerHTML = `<div class="alert alert-danger">Terjadi kesalahan: ${esc(e.message)}</div>`; }
     updateBadge();
   }
-  window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => {
+    route(); window.scrollTo(0, 0);
+    const h = document.querySelector('.page-title'); if (h) h.focus({ preventScroll: true });
+  });
+  $('#skipLink').addEventListener('click', e => { e.preventDefault(); const h = document.querySelector('.page-title') || $('#app'); h.focus(); });
 
   load();
   refreshNotifBtn();
