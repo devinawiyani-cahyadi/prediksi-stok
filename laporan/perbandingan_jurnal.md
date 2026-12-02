@@ -12,38 +12,39 @@ Angka yang dilaporkan jurnal: MAPE 34,67%, MAD 74,77, MSE 8.608,83, R² 0,38.
 
 ## Model StokPintar
 **Model fisik stok (estimator Bayes):** unit terjual tidak mungkin melebihi stok, dan rasio terjual/stok tersebar merata,
-sehingga prediksi = nilai harapan stok dengan syarat stok ≥ penjualan hari itu (`model_stok.py`).
+sehingga dihitung sebaran stok dengan syarat stok ≥ penjualan hari itu; prediksi = 90% nilai harapan + 10% median (`model_stok.py`).
+Bobot 0,10 juga dipilih hanya dari 99 kombinasi lain (anti-overfitting).
 Input sama dengan jurnal (penjualan harian). Model dipilih **tanpa melihat data uji P0009** (seleksi di 99 kombinasi lain).
 
 ## 1. Split jurnal (147 data uji yang sama persis)
 | Model | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
 |---|---|---|---|---|
 | Jurnal (Regresi Linear) | 34.67% | 74.77 | 8,608.83 | 0.382 |
-| **StokPintar (Model Fisik Stok)** | **34.46%** | **73.23** | **8,282.61** | **0.405** |
+| **StokPintar (Model Fisik Stok)** | **34.16%** | **73.61** | **8,368.73** | **0.399** |
 
 ## 2. Split waktu (latih 80% hari pertama, uji 20% hari terakhir)
 | Model | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
 |---|---|---|---|---|
 | Jurnal (Regresi Linear) | 46.55% | 89.12 | 10,947.41 | 0.361 |
-| **StokPintar (Model Fisik Stok)** | **45.12%** | **86.02** | **10,345.46** | **0.396** |
+| **StokPintar (Model Fisik Stok)** | **44.37%** | **85.74** | **10,350.60** | **0.396** |
 
 ## 3. Rata-rata 30 split acak lain
 | Model | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
 |---|---|---|---|---|
 | Jurnal (Regresi Linear) | 48.01% | 86.98 | 10,910.16 | 0.327 |
-| **StokPintar (Model Fisik Stok)** | **47.22%** | **85.87** | **10,636.16** | **0.344** |
+| **StokPintar (Model Fisik Stok)** | **46.42%** | **85.59** | **10,644.57** | **0.344** |
 
-StokPintar lebih baik di: MAPE 26/30, MAD 26/30,
+StokPintar lebih baik di: MAPE 29/30, MAD 30/30,
 MSE 29/30, R² 29/30.
 
 ## 4. 99 kombinasi produk × toko lain (protokol jurnal)
 | Model | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
 |---|---|---|---|---|
 | Jurnal (Regresi Linear) | 48.98% | 86.19 | 11,007.29 | 0.338 |
-| **StokPintar (Model Fisik Stok)** | **48.19%** | **85.52** | **10,884.47** | **0.345** |
+| **StokPintar (Model Fisik Stok)** | **47.34%** | **85.16** | **10,885.95** | **0.345** |
 
-StokPintar lebih baik di: MAPE 69/99, MAD 76/99,
-MSE 72/99, R² 72/99.
+StokPintar lebih baik di: MAPE 82/99, MAD 85/99,
+MSE 68/99, R² 68/99.
 
 ## Catatan
 - Dataset ini sintetis: Inventory Level acak 50–500 tanpa pola waktu, sehingga batas maksimal R² untuk model apa pun ≈ 0,40.

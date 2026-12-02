@@ -148,7 +148,8 @@ Angka yang dilaporkan jurnal: MAPE 34,67%, MAD 74,77, MSE 8.608,83, R² 0,38.
 
 ## Model StokPintar
 **Model fisik stok (estimator Bayes):** unit terjual tidak mungkin melebihi stok, dan rasio terjual/stok tersebar merata,
-sehingga prediksi = nilai harapan stok dengan syarat stok ≥ penjualan hari itu (`model_stok.py`).
+sehingga dihitung sebaran stok dengan syarat stok ≥ penjualan hari itu; prediksi = 90% nilai harapan + 10% median (`model_stok.py`).
+Bobot 0,10 juga dipilih hanya dari 99 kombinasi lain (anti-overfitting).
 Input sama dengan jurnal (penjualan harian). Model dipilih **tanpa melihat data uji P0009** (seleksi di 99 kombinasi lain).
 
 ## 1. Split jurnal (147 data uji yang sama persis)

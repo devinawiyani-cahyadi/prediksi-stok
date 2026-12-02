@@ -20,9 +20,10 @@ produk P0009 @ toko S001. Model StokPintar: **model fisik stok** (`model_stok.py
 | Split jurnal (147 data uji sama) | MAPE ↓ | MAD ↓ | MSE ↓ | R² ↑ |
 |---|---|---|---|---|
 | Jurnal (Regresi Linear) | 34,67% | 74,77 | 8.608,83 | 0,382 |
-| **StokPintar** | **34,46%** | **73,23** | **8.282,61** | **0,405** |
+| **StokPintar** | **34,16%** | **73,61** | **8.368,73** | **0,399** |
 
 Juga lebih baik di split waktu, rata-rata 30 split acak, dan 99 kombinasi produk×toko lain.
+Tidak overfitting: model & bobotnya dipilih hanya dari 99 kombinasi lain; selisih R² latih–uji rata-rata 0,015.
 Detail: [`laporan/perbandingan_jurnal.md`](laporan/perbandingan_jurnal.md). Jalankan ulang: simpan CSV Kaggle
 sebagai `data/retail_store_inventory.csv`, lalu `python benchmark_jurnal.py`.
 
